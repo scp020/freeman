@@ -64,6 +64,8 @@ namespace Freeman
         public double Bpm { get; private set; }
         public double OffsetSeconds { get; private set; }
         public double ApproachSeconds { get; private set; }
+        internal float NoteDistanceMultiplier { get; private set; } = 1f;
+        internal float NoteDistance(float reach) => reach * NoteDistanceMultiplier;
         public Note[] Notes { get; private set; }
         public double EndBeat { get; private set; }
         public double StartBeat { get; private set; }
@@ -111,6 +113,12 @@ namespace Freeman
                 PreviewBeat = OptionalNumber(song["preview"])
             };
             if (map.Bpm <= 0 || map.ApproachSeconds <= 0) throw new FormatException("BPM and approach duration must be positive.");
+            if (chart["noteDistanceMultiplier"] != null)
+            {
+                map.NoteDistanceMultiplier = (float)Required(chart, "noteDistanceMultiplier");
+                if (map.NoteDistanceMultiplier <= 0 || float.IsInfinity(map.NoteDistanceMultiplier))
+                    throw new FormatException("Note distance multiplier must be finite and positive.");
+            }
             map.BuildTrail(song, chart["trail"] as JArray ?? new JArray());
             var notes = new List<Note>();
             var sourceNotes = chart["notes"] as JArray ?? throw new FormatException("Chart has no notes array.");
@@ -238,7 +246,8 @@ namespace Freeman
                     Direction(TrailAt(b.Beat).Heading + b.Yaw, b.Pitch), (float)((t - a.Beat) / (b.Beat - a.Beat)));
                 stamp = TrailAt(t);
             }
-            return TargetPosition(new Vector3((float)stamp.Y, 0, (float)stamp.X), direction, stride ?? reach, reach);
+            // Scale only the distance from the stance. The trail still uses the player's stride.
+            return TargetPosition(new Vector3((float)stamp.Y, 0, (float)stamp.X), direction, stride ?? reach, NoteDistance(reach));
         }
 
         internal static Vector3 TargetPosition(Vector3 trailCells, Vector3 direction, float stride, float reach) =>

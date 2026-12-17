@@ -144,13 +144,14 @@ namespace Freeman
             prediction = RhythmRoom.TapPredictionSeconds(game.tapPredictionSeconds);
             lead = authoredSeconds / speed;
             sphere.localPosition = Vector3.up * height;
-            sphere.localScale = Vector3.one * reach;
+            float distance = map.NoteDistance(reach);
+            sphere.localScale = Vector3.one * distance;
             stance.localPosition = Vector3.up * floorY;
             foreach (var tap in taps)
             {
                 var head = tap.Head;
                 head.Resize(radius);
-                head.Glyph.localPosition = sphere.localPosition + head.Glyph.localRotation * Vector3.forward * reach;
+                head.Glyph.localPosition = sphere.localPosition + head.Glyph.localRotation * Vector3.forward * distance;
             }
         }
 

@@ -767,6 +767,8 @@ namespace Freeman
         (string Label, string Value) SettingText(Setting setting) => setting switch
         {
             Setting.Step => ("步长", $"{Metres(stepValue):0.00} 米/格"),
+            Setting.Reach when !globalSettings && settingsSong?.Current.Map is Beatmap map && map.NoteDistanceMultiplier != 1f =>
+                ($"伸手距离 ×{map.NoteDistanceMultiplier:0.##}", $"{map.NoteDistance(Metres(reachStep)):0.00} 米"),
             Setting.Reach => ("伸手距离", $"{Metres(reachStep):0.00} 米"),
             Setting.Radius => ("音符半径", $"{noteRadiusMillimetres / 10f:0.0} 厘米"),
             Setting.Speed => ("流速", $"{ScrollSpeed:0.0} 倍"),

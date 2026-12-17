@@ -290,7 +290,7 @@ namespace Freeman
         {
             // A visual backdrop only. It never changes room checks or limits free play.
             if (game.Map.AudioEnd.HasValue) return game.Map.WorkshopBounds;
-            float span = Mathf.Max(4, side + 2 * Mathf.Max(.85f, game.reach));
+            float span = Mathf.Max(4, side + 2 * Mathf.Max(.85f, game.Map.NoteDistance(game.reach)));
             float edge = (side - span) * .5f;
             return new Rect(edge, edge, span, span);
         }

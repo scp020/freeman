@@ -135,6 +135,38 @@ namespace Freeman.Tests
             Assert.That(RhythmNoteVisuals.HoldRibbonWidthAt(RhythmNoteVisuals.TargetRadius), Is.EqualTo(.04875f).Within(.00001f));
         }
 
+        [TestCase("Cthugha", "punch", .7f, 1.4f)]
+        [TestCase("Cthugha", "punch", .5f, 1f)]
+        [TestCase("Cthugha", "punch", 1.2f, 2.4f)]
+        [TestCase("Gekkou", "freedom", .7f, .7f)]
+        public void NoteDistanceIsMeasuredFromTheAuthoredStance(string song, string chart, float reach, float distance)
+        {
+            var map = Load(song, chart);
+            foreach (float stride in new[] { 0f, .55f })
+            foreach (var note in map.Notes)
+            {
+                var origin = map.TrailPosition(note.Beat, stride);
+                var target = map.WorldPosition(note, note.Beat, reach, stride);
+                Assert.That(Vector3.Distance(origin, target), Is.EqualTo(distance).Within(.00001f));
+            }
+        }
+
+        [TestCase(1f, NoteState.Miss)]
+        [TestCase(2.8f, NoteState.Hit)]
+        public void CthughaUsesTheExistingPredictionSegmentAtDoubleDistance(float speed, NoteState expected)
+        {
+            var map = Load("Cthugha", "punch");
+            var judge = new RhythmJudge(map, .7f, 0f);
+            var note = map.Notes[0];
+            var direction = map.WorldPosition(note, note.Beat, .7f, 0f).normalized;
+            var point = direction * .7f;
+            var hand = new HandSample(true, point, point - direction * (speed * .01f), .01f);
+            double time = map.BeatToSeconds(note.Beat);
+            judge.Step(time, hand, default);
+            judge.Step(time + RhythmJudge.HitWindow + .001, default, default);
+            Assert.That(judge.States[0], Is.EqualTo(expected));
+        }
+
         [TestCase("Gekkou", "freedom", 179, 57.5769230769)]
         [TestCase("UmiyuriKaiteitan", "constraint", 238, 61.5)]
         [TestCase("UmiyuriKaiteitan", "freedom", 238, 61.5)]
@@ -168,9 +200,12 @@ namespace Freeman.Tests
                 int beat = tapIndex * beatsPerTap;
                 double hit = map.BeatToSeconds(beat);
                 var block = new MaterialPropertyBlock();
+                var first = map.Notes[0];
+                float distance = map.WorldPosition(first, first.Beat, .7f, 0f).magnitude;
                 foreach (double speed in new[] { .5, 1, 3 })
                 {
                     trial.Configure(.7f, .065f, -.15f, speed);
+                    Assert.That(trial.Root.Find("Reach sphere").localScale.x, Is.EqualTo(distance).Within(.00001f));
                     trial.Render(0, game.head, null);
                     trial.Render(.05, game.head, map.BeatToSeconds(map.PreviewBeat.Value));
                     trial.Render(.18, game.head, hit - .05);
