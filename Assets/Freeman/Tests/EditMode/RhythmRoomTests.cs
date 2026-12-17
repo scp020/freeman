@@ -139,6 +139,11 @@ namespace Freeman.Tests
         [TestCase("UmiyuriKaiteitan", "constraint", 238, 61.5)]
         [TestCase("UmiyuriKaiteitan", "freedom", 238, 61.5)]
         [TestCase("Meinichi", "debug", 222, 54.6636774194)]
+        [TestCase("WarningWarningWarning", "ver1", 163, 56.8404651163)]
+        [TestCase("WarningWarningWarning", "ver2", 163, 56.8404651163)]
+        [TestCase("WarningWarningWarning", "ver3", 163, 56.8404651163)]
+        [TestCase("WarningWarningWarning", "ver4", 163, 56.8404651163)]
+        [TestCase("Mousou", "freedom", 108, 58.9090909091)]
         public void BundledPreviewUsesTheSourceBeatAndSongOffset(string song, string chart, double beat, double seconds)
         {
             var map = Load(song, chart);
@@ -154,7 +159,9 @@ namespace Freeman.Tests
             var game = CreateRoomGame();
             game.head.position = Vector3.up * 1.65f;
             foreach (var map in new[] { Load("Gekkou", "freedom"), Load("UmiyuriKaiteitan", "constraint"),
-                Load("UmiyuriKaiteitan", "freedom"), Load("Meinichi", "debug") })
+                Load("UmiyuriKaiteitan", "freedom"), Load("Meinichi", "debug"),
+                Load("WarningWarningWarning", "ver1"), Load("WarningWarningWarning", "ver2"),
+                Load("WarningWarningWarning", "ver3"), Load("WarningWarningWarning", "ver4"), Load("Mousou", "freedom") })
             {
                 using var trial = new RhythmSettingsPreview(game, game.transform, new Pose(game.head.position,
                     Quaternion.identity), map, .065f, 0);
@@ -296,14 +303,19 @@ namespace Freeman.Tests
             Assert.That(room.Fits(RhythmRoomArea.Translate(footprint, anchor)), Is.True);
         }
 
-        [TestCase("Gekkou", "freedom", 579)]
-        [TestCase("UmiyuriKaiteitan", "constraint", 305)]
-        [TestCase("UmiyuriKaiteitan", "freedom", 570)]
-        public void BundledTrackFitsMeasuredSpaceAndContainsAllTargets(string song, string chart, int expectedNotes)
+        [TestCase("Gekkou", "freedom", 579, -8)]
+        [TestCase("UmiyuriKaiteitan", "constraint", 305, -8)]
+        [TestCase("UmiyuriKaiteitan", "freedom", 570, -8)]
+        [TestCase("WarningWarningWarning", "ver1", 555, 0)]
+        [TestCase("WarningWarningWarning", "ver2", 582, 0)]
+        [TestCase("WarningWarningWarning", "ver3", 436, 0)]
+        [TestCase("WarningWarningWarning", "ver4", 613, 0)]
+        [TestCase("Mousou", "freedom", 620, 0)]
+        public void BundledTrackFitsMeasuredSpaceAndContainsAllTargets(string song, string chart, int expectedNotes, int startBeat)
         {
             var map = Load(song, chart);
             Assert.That(map.Notes.Length, Is.EqualTo(expectedNotes));
-            Assert.That(map.StartBeat, Is.EqualTo(-8));
+            Assert.That(map.StartBeat, Is.EqualTo(startBeat));
             var clip = Resources.Load<AudioClip>($"FreemanSongs/{song}/{song}");
             var cover = Resources.Load<Texture2D>($"FreemanSongs/{song}/Cover");
             Assert.That(clip, Is.Not.Null);
@@ -1216,6 +1228,11 @@ namespace Freeman.Tests
             Assert.That(BadgeLabel("UMIYURI KAITEITAN", "6").text, Is.EqualTo("CONSTRAINT 6"));
             Assert.That(BadgeLabel("UMIYURI KAITEITAN", "13").text, Is.EqualTo("FREEDOM 13"));
             Assert.That(BadgeLabel("GEKKOU", "13+").text, Is.EqualTo("FREEDOM 13+"));
+            Assert.That(BadgeLabel("MOUSOU", "😶").text, Does.StartWith("FREEDOM"));
+            var versions = hall.Find("WARNING WARNING WARNING poster/Difficulty options");
+            Assert.That(versions.childCount, Is.EqualTo(4));
+            for (int index = 0; index < versions.childCount; index++)
+                Assert.That(versions.GetChild(index).Find("Rating").GetComponent<Text>().text, Does.StartWith($"VER{index + 1}"));
             var debugLabel = BadgeLabel("MEINICHI", "✝️");
             Assert.That(debugLabel.text, Is.EqualTo(debugLabel.font.HasCharacter('✝') ? "DEBUG ✝" : "DEBUG †"));
             Tick();
