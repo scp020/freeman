@@ -166,7 +166,9 @@ namespace Freeman.Tests
                 using var trial = new RhythmSettingsPreview(game, game.transform, new Pose(game.head.position,
                     Quaternion.identity), map, .065f, 0);
                 game.head.rotation = trial.Root.rotation;
-                int beat = (int)(map.PreviewBeat.Value / 2) * 2 + 2;
+                int beatsPerTap = map.Bpm <= 150 ? 1 : 2;
+                int tapIndex = (int)(map.PreviewBeat.Value / beatsPerTap) + 1;
+                int beat = tapIndex * beatsPerTap;
                 double hit = map.BeatToSeconds(beat);
                 var block = new MaterialPropertyBlock();
                 foreach (double speed in new[] { .5, 1, 3 })
@@ -176,12 +178,12 @@ namespace Freeman.Tests
                     trial.Render(.05, game.head, map.BeatToSeconds(map.PreviewBeat.Value));
                     trial.Render(.18, game.head, hit - .05);
                     var ring = trial.Root.GetComponentsInChildren<Renderer>().Where(r =>
-                        r.name == "Shrinking approach" && r.transform.parent.name.StartsWith($"Corner {beat / 2 % 4} "))
+                        r.name == "Shrinking approach" && r.transform.parent.name.StartsWith($"Corner {tapIndex % 4} "))
                         .OrderBy(r => RhythmNoteVisuals.SourceScale(r, block)).First();
                     Assert.That(RhythmNoteVisuals.SourceScale(ring, block), Is.GreaterThan(RhythmNoteVisuals.ApproachEndScale));
                     trial.Configure(.7f, .065f, -.15f, speed == 3 ? .5 : 3);
                     trial.Render(.23, game.head, hit);
-                    Assert.True(ring.gameObject.activeInHierarchy);
+                    Assert.True(ring.gameObject.activeInHierarchy, $"{map.Title} at {speed}x");
                     Assert.That(RhythmNoteVisuals.SourceScale(ring, block),
                         Is.EqualTo(RhythmNoteVisuals.ApproachEndScale).Within(.0001f), map.Title);
                 }
