@@ -400,9 +400,12 @@ namespace Freeman.Tests
                         head.LookAt(poster);
                         Tick(true);
                         Assert.That(game.State, Is.EqualTo(SessionState.Playing));
-                        var end = game.Map.BeatToSeconds(game.Map.EndBeat) + .7;
+                        yield return AutoPlayTests.WaitForEnvironment(game);
                         var advance = typeof(RhythmGame).GetMethod("AdvanceStage",Private);
-                        void Finish() => advance.Invoke(game,new object[] { default(HandSample), default(HandSample), end });
+                        void Advance(double time) => advance.Invoke(game,new object[] { default(HandSample), default(HandSample), time });
+                        void Finish() => Advance(game.music.length + .01);
+                        Advance(game.Map.BeatToSeconds(game.Map.EndBeat) + .7);
+                        Assert.That(game.State, Is.EqualTo(SessionState.Playing), "Gekkou should play through the outro.");
                         Finish();
                         Assert.That(game.State, Is.EqualTo(SessionState.Finished));
                         Finish(); Tick(); Tick();

@@ -161,6 +161,7 @@ namespace Freeman.Tests
             Assert.AreEqual(.556, game.Map.ApproachSeconds, .00001);
             Assert.AreEqual(.6, game.NoteApproachSeconds, .00001);
             Assert.AreEqual(1.2, GuideMarkers.LeadSeconds(game.NoteApproachSeconds), .00001);
+            yield return AutoPlayTests.WaitForEnvironment(game);
             yield return new ExitPlayMode();
         }
 
@@ -638,6 +639,7 @@ namespace Freeman.Tests
             game.head.LookAt(poster);
             Assert.True(room.Update(true, false, false, default));
             Assert.True(game.AutoPlaying && !game.ThirdPerson);
+            yield return AutoPlayTests.WaitForEnvironment(game);
             Check(.65f);
             yield return new ExitPlayMode();
         }

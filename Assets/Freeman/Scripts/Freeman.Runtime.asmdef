@@ -1,6 +1,6 @@
 {
   "name": "Freeman.Runtime",
   "rootNamespace": "Freeman",
-  "references": ["Unity.InputSystem", "Unity.XR.CoreUtils", "Unity.XR.Interaction.Toolkit", "Unity.XR.OpenXR", "UnityEngine.UI", "ByteDance.PICO.XR"],
+  "references": ["Unity.InputSystem", "Unity.XR.CoreUtils", "Unity.XR.Interaction.Toolkit", "Unity.XR.OpenXR", "UnityEngine.UI", "Unity.RenderPipelines.Universal.Runtime", "Unity.RenderPipelines.Core.Runtime", "ByteDance.PICO.XR"],
   "autoReferenced": true
 }

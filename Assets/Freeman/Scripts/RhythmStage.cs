@@ -44,6 +44,9 @@ namespace Freeman
         readonly Transform prompts;
         readonly MovementGuide movementGuide;
         readonly NoteEdgeGuide edgeGuide;
+        readonly ChartPerformance performance;
+        readonly PerformanceScene environment;
+        internal bool WaitingForScene => environment?.Loading == true;
         readonly ChartHandPath[] autoPaths;
         readonly Transform[] autoHands;
         readonly Transform actor;
@@ -66,6 +69,7 @@ namespace Freeman
         readonly MaterialPropertyBlock opacityBlock = new MaterialPropertyBlock();
         static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
         readonly Transform floor;
+        readonly Renderer gridRenderer;
         bool unbounded;
         public Transform Root { get; }
         public double RenderSeconds { get; private set; }
@@ -79,7 +83,12 @@ namespace Freeman
             float radiusScale = RhythmNoteVisuals.RadiusScale(noteRadius);
             Root = new GameObject("Freeman Playfield (Runtime)").transform;
             Root.SetParent(owner.transform, false);
+            if (Application.isPlaying && !string.IsNullOrEmpty(game.Map.PerformanceScene))
+                environment = new PerformanceScene(game, Root);
+            else
+                performance = ChartPerformance.Create(game.Map, Root, game.Stride);
             floor = MakePrimitive("Ground reference grid", PrimitiveType.Plane, game.floorMaterial, Root);
+            gridRenderer = floor.GetComponent<Renderer>();
             walls = new PlayfieldWalls(Root, ranks: ranks);
             if (!game.ThirdPerson && game.head.TryGetComponent<Camera>(out var camera))
                 edgeGuide = new NoteEdgeGuide(camera, NoteEdgeGuide.SavedHalfAngle);
@@ -344,6 +353,9 @@ namespace Freeman
         {
             walked = 0;
             lastActorBeat = double.NaN;
+            performance?.Hide();
+            environment?.Hide();
+            gridRenderer.forceRenderingOff = false;
             gyroscope?.Hide();
             lettersWave?.Hide();
             resultsPanel.transform.SetLocalPositionAndRotation(PanelHome, Quaternion.identity);
@@ -484,6 +496,9 @@ namespace Freeman
             double beat = game.Map.SecondsToBeat(seconds);
             RenderSeconds = seconds;
             if (autoHands != null) RenderAutoHands(beat, active);
+            performance?.Render(seconds, active);
+            environment?.Render(seconds, active, game.State == SessionState.Paused);
+            if (environment != null) gridRenderer.forceRenderingOff = environment.Showing;
             bool playing = game.State == SessionState.Playing && seconds >= 0;
             var lesson = demo != null ? RhythmTutorial.At(beat) : null;
             if (demo != null)
@@ -698,6 +713,8 @@ namespace Freeman
         {
             foreach (var view in views) view.Prism?.Dispose();
             holdSkin?.Dispose();
+            environment?.Dispose();
+            performance?.Dispose();
             gyroscope?.Dispose();
             lettersWave?.Dispose();
             skin?.Dispose();

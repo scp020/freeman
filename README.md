@@ -2,11 +2,69 @@
 
 这是 Freeman 的 Unity/PICO 私有开发仓库，不含原网页版。玩家在校准后的场地内选曲、移动，并用手柄完成 Tap、Flick 和 Hold。当前选曲包含《月光》13+、《ウミユリ海底譚》6、13、《命日》14、《WARNING×WARNING×WARNING》VER4 和《妄想感傷代償連盟》FREEDOM。
 
+## 《月光》开发测试所需素材
+
+本分支保留完整的演出场景和原始 GUID。首次用 Unity 打开项目前，请从团队取得授权的 `PrivateAssets` 资源目录，把其中的 `Assets/` 合并到仓库根目录的 `Assets/`，保留所有 `.meta` 文件。缺少素材时，请先补齐再保存场景或打包，避免丢失 Prefab 引用。
+
+| 路径（相对 `Assets/`） | 团队提供的内容 |
+| --- | --- |
+| `ScansFactory/Rome/` | Rome 模型、贴图和团队转换的 URP 预制体 |
+| `WaterSystem/` | 水面材质、脚本和双层 LOD 预制体 |
+| `Freeman/Artset/Cartoon & Stylized HDRI sky Pack 02/` | 天空贴图及其 URP 材质 |
+| `Freeman/Artset/IvyTree/`、`Freeman/Artset/RomePavers/` | 派生网格、贴图和显现效果的烘焙数据 |
+| `Freeman/Resources/FreemanSongs/Gekkou/Gekkou_Env/` | LightingData、光照贴图、Shadowmask 和反射探针 |
+
+PICO 校准沿用透明清屏和关闭移动端 HDR 的默认值。进入演出时临时启用游戏相机的天空盒和后处理，结束后恢复。要在编辑器中对照 HDR 画面，可在本地打开移动端 URP 资源的 HDR 开关，验证 PICO 透视前请恢复默认值。
+
 ## 打开工程
 
 1. 安装 Git，在 Unity Hub 安装编辑器 **6000.3.25f1**，并勾选 **Android Build Support**、**Android SDK & NDK Tools** 和 **OpenJDK**。
 2. 克隆本仓库，在 Unity Hub 中添加**仓库根目录**（包含 `Assets/`、`Packages/`、`ProjectSettings/`）。首次打开时保持联网，等待 Unity 按 `Packages/packages-lock.json` 解析依赖并导入资源。
 3. 打开 `Assets/Freeman/Scenes/RhythmPrototype.unity`。开发 PICO 版时在 **File → Build Profiles** 切换到 **Android**。编辑器内要预览场地与选曲流程，可在场景的 `RhythmGame` 组件上勾选 `Preview Room`。
+
+## 编辑《月光》演出
+
+1. 打开 [Gekkou_Env.unity](Assets/Freeman/Resources/FreemanSongs/Gekkou/Gekkou_Env.unity)，在根节点 `GekkouPerformance` 的 `Scene` 下编辑布景与特效。保留根节点的 Animator 和场景在 Build Settings 中的勾选。
+2. 选中根节点，打开 **Window → Animation → Animation**，编辑现有的 `GekkouTimeline.anim`。保留单个非循环片段，采样率为 104 FPS。`BarMarkers` 是没有可见物件的参考轨道，首尾键标出音乐范围，从第 0 拍起每 4 拍一个标记。
+3. 保存场景，打开 `RhythmPrototype`，在房间预览的选曲海报上选择《月光》，可开启 Auto Play。游戏会按谱面的 `performanceScene` 异步叠加加载环境，加载完成后开始倒计时。结算时隐藏演出，重播复用同一场景，返回选曲后卸载。
+
+动画第 0 帧对应音乐 0 秒，倒计时不占帧。《月光》为 195 BPM，第 0 拍在 2.5 秒，即第 260 帧。每拍 32 帧，每半拍 16 帧，**帧号 = 260 + 32 × 谱面拍号**。《月光》保留完整片尾，音乐结束后进入结算。
+
+游戏按音符使用的歌曲时间逐帧采样动画曲线。演出暂停时暂停正在运行的粒子系统和动态花瓣。自由模拟的粒子、视频和依赖 Shader `_Time` 的材质无法通过回退时间轴精确重建，请用动画曲线或预烘焙时间采样制作需要精确定位的转场。
+
+### 编辑动画时听音乐
+
+在 `Gekkou_Env` 或 Prefab 模式下选中 `GekkouPerformance`，打开 `GekkouTimeline`，点击 **Animation 窗口里的 ▶** 即可从播放头所在位置听到《月光》，无需进入 Play 模式。暂停后可安静地拖动或逐帧对齐，再按播放就从新位置继续。第 260 帧对应歌曲 2.5 秒。
+
+**Freeman → Gekkou Animation Music** 默认勾选，可随时关闭。此功能使用 Unity 编辑器的音频预览通道，和 Inspector 试听共用。关闭 Animation 窗口或进入 Play 模式会停止预览。
+
+### 在 Play 模式预览 Note 和音乐
+
+单独打开 `Gekkou_Env`，选中 `GekkouPerformance` 根节点。在 Inspector 的 **Chart Play Preview** 组件里勾选 **Play 模式预览 Note 和音乐**（默认开启），保留 `NotePreview` 子节点启用，然后点击 Unity 顶部的 **▶ Play**。Game 和 Scene 窗口都会显示 Tap、Flick 和 Hold 参考音符，无需开启 Gizmos，也不进行判定。
+
+播放中取消勾选会同时隐藏音符并停止音乐，场景动画继续。重新勾选会从当前动画时间接上。要保存开关状态，请在退出 Play 后设置并保存场景。该开关独立于 Animation 窗口的音乐菜单，只在编辑器中以 `Gekkou_Env` 为活动场景预览时生效。
+
+### 用动画事件切换天空盒
+
+打开 `Gekkou_Env`，选中场景里的 `GekkouPerformance` 根节点，在 Animation 窗口打开 `GekkouTimeline`。
+
+1. 在目标帧点 **Add Event**，选中事件标记，在 Inspector 的 **Function** 里选 `SetSkybox`，将天空盒材质（`.mat`）拖到对象参数栏。例如，在第 260 帧指定 `Linekotsi_Sky02_Night_01.mat`，就会在第 0 拍切到夜空。可在不同帧重复添加。
+2. 要回到第一次切换前的天空盒，在目标帧添加 `RestoreSkybox`，无需参数。
+3. 进入 **Play** 模式查看效果。编辑时拖动 Animation 预览不会触发这些事件。正式演出按歌曲时间取最近的天空盒事件，支持跳帧、暂停和重播，演出隐藏时自动恢复。
+
+天空盒作用于当前活动场景的 `RenderSettings`。以 Additive 加载环境时，保持主场景为活动场景即可。切换不会重新烘焙光照。
+
+### 用移动路线对齐演出
+
+在 Prefab 模式中选中根节点，打开 Animation 的 Preview，拖动 `GekkouTimeline` 的时间线。切到 Scene 顶视图，选中 `RoutePreview/Route` 按 **F** 可框选整条青色路线。红色圆环和箭头分别标出当前站位和朝向。`RoutePreview/PlayerPose` 的位置和旋转对应谱面的音符参考高度，地面标记在其下方约 1.6 米。
+
+参考路线的制作步长为 0.70 米/格。游戏默认步长是 0.40 米/格，保留玩家设置。第一人称 Auto Play 补偿步长差以重现预演路线，实走和第三人称模式保持场景固定。游戏自动隐藏参考路线、音符和预演相机，使用游戏相机显示天空盒和后处理。
+
+### 用音符对齐演出
+
+在 Prefab 模式中选中根节点，开启 Animation 的 Preview，拖到第 260 帧可看到第一对 Tap。用 Scene 透视视图从玩家后方看，蓝圈表示 Tap，粉色箭头表示 Flick，浅色带和白圈表示 Hold 的剩余路径与当前位置。`NotePreview` 的 `Song Seconds` 轨道在音符起点和长条终点设有时间标记，同时发生的标记合并。请在 `Scene` 下的演出对象上打关键帧，保持这条时间曲线线性。
+
+音符参考按默认臂长 0.70 米、流速 1× 绘制。停用 **NotePreview** 可隐藏编辑时的参考音符，同时会停用 Play 模式的音符和音乐预览。修改谱面后，保存并退出 Prefab 模式和 Play 模式，选择 **Freeman → Rebake Gekkou Route Preview**，可同时更新位置、转向和音符时间标记，保留 `Effects` 和 `BarMarkers` 轨道。
 
 ## 纯净音符
 

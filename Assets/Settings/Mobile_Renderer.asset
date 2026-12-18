@@ -26,8 +26,10 @@ MonoBehaviour:
     probeSamplingDebugMesh: {fileID: 0}
     probeSamplingDebugTexture: {fileID: 0}
     probeVolumeBlendStatesCS: {fileID: 0}
-  m_RendererFeatures: []
-  m_RendererFeatureMap: 
+  m_RendererFeatures:
+  - {fileID: 64831790400121372}
+  - {fileID: 64831790400121382}
+  m_RendererFeatureMap: 1caaf37c2b54e60026aaf37c2b54e600
   m_UseNativeRenderPass: 1
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 2
@@ -50,3 +52,68 @@ MonoBehaviour:
   m_CopyDepthMode: 0
   m_AccurateGbufferNormals: 0
   m_IntermediateTextureMode: 0
+--- !u!114 &64831790400121372
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6b3d386ba5cd94485973aee1479b272e, type: 3}
+  m_Name: Rome Ink Outline
+  m_EditorClassIdentifier:
+  m_Active: 1
+  settings:
+    passTag: Rome Ink Outline
+    Event: 300
+    filterSettings:
+      RenderQueueType: 0
+      LayerMask:
+        serializedVersion: 2
+        m_Bits: 4294967295
+      PassNames:
+      - FreemanRomeOutline
+    overrideMode: 0
+    overrideDepthState: 0
+    stencilSettings:
+      overrideStencilState: 0
+    cameraSettings:
+      overrideCamera: 0
+      restoreCamera: 1
+--- !u!114 &64831790400121382
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6b3d386ba5cd94485973aee1479b272e, type: 3}
+  m_Name: Part2 Building Outline
+  m_EditorClassIdentifier:
+  m_Active: 1
+  settings:
+    passTag: Part2 Building Outline
+    Event: 300
+    filterSettings:
+      RenderQueueType: 0
+      LayerMask:
+        serializedVersion: 2
+        m_Bits: 16777216
+      PassNames:
+      - UniversalForward
+      - UniversalForwardOnly
+      - SRPDefaultUnlit
+      - UniversalGBuffer
+    overrideMaterial: {fileID: 2100000, guid: 2497c703645845bc8b559a605b55bff2, type: 2}
+    overrideMaterialPassIndex: 0
+    overrideMode: 1
+    overrideDepthState: 0
+    stencilSettings:
+      overrideStencilState: 0
+    cameraSettings:
+      overrideCamera: 0
+      restoreCamera: 1
