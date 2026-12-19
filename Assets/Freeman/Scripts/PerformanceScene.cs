@@ -17,6 +17,7 @@ namespace Freeman
     internal sealed class PerformanceScene : IDisposable
     {
         readonly RhythmGame game;
+        readonly PerformanceView view = new();
         readonly Transform stage;
         readonly Camera eye;
         readonly string path;
@@ -25,6 +26,7 @@ namespace Freeman
         readonly float stride;
         IWhitePetals[] petals;
         internal bool Showing => showing;
+        internal Camera GameplayCamera => view.GameplayCamera;
         readonly List<ParticleSystem> paused = new();
         readonly List<Behaviour> suspended = new();
         ParticleSystem[] systems;
@@ -115,6 +117,7 @@ namespace Freeman
             foreach (var camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
             foreach (var listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
             foreach (var target in root.GetComponentsInChildren<IPerformanceCamera>(true)) target.UseCamera(eye);
+            view.Prepare(root);
             systems = root.GetComponentsInChildren<ParticleSystem>(true);
             petals = root.GetComponentsInChildren<IWhitePetals>(true);
             performance = new ChartPerformance(root.gameObject, animator, clips[0]);
@@ -137,7 +140,7 @@ namespace Freeman
             if (eye.TryGetComponent(out cameraData))
             {
                 post = cameraData.renderPostProcessing;
-                cameraData.renderPostProcessing = true;
+                cameraData.renderPostProcessing = view.Show(eye, cameraData);
                 eye.allowHDR = true;
             }
             foreach (var obj in game.gameObject.scene.GetRootGameObjects())
@@ -187,6 +190,7 @@ namespace Freeman
             Resume();
             foreach (var effect in petals) effect.Paused = false;
             if (root) performance.Hide();
+            view.Hide(eye, cameraData);
             if (eye) { eye.clearFlags = clear; eye.allowHDR = hdr; }
             if (cameraData) cameraData.renderPostProcessing = post;
             foreach (var item in suspended) if (item) item.enabled = true;

@@ -22,6 +22,13 @@ InkHull OutlineVertex(InkVertex v)
     UNITY_SETUP_INSTANCE_ID(v);
     InkHull o = (InkHull)0;
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+    // A disabled material collapses the hull before rasterization. Avoid
+    // discarding fragments across every facade, including occluded interiors.
+    if (min(_OutlinePixels, _MaxExpansion) < 0.000001)
+    {
+        o.positionCS = float4(0, 0, 0, 1);
+        return o;
+    }
     float3 pos = TransformObjectToWorld(v.positionOS);
     float3 normal = TransformObjectToWorldNormal(v.normalOS);
     float clipW = TransformWorldToHClip(pos).w;
@@ -33,7 +40,6 @@ InkHull OutlineVertex(InkVertex v)
 half4 OutlineFragment(InkHull input) : SV_Target
 {
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-    clip(min(_OutlinePixels, _MaxExpansion) - 0.000001);
     #if defined(LOD_FADE_CROSSFADE)
         LODFadeCrossFade(input.positionCS);
     #endif

@@ -96,6 +96,7 @@ namespace Freeman
         }
 
         readonly Camera camera;
+        Camera drawCamera;
         readonly Material material;
         readonly int halfAngle;
         readonly Mesh quads;
@@ -153,7 +154,7 @@ namespace Freeman
         void BeforeCamera(ScriptableRenderContext context, Camera current)
         {
             if (!overlay) return;
-            bool visible = current == camera && drawFrame == Time.frameCount;
+            bool visible = current == drawCamera && drawFrame == Time.frameCount;
             if (overlay.enabled != visible) overlay.enabled = visible;
         }
 
@@ -173,13 +174,20 @@ namespace Freeman
             return new Frame(noteLead, view, Clip(Camera.StereoscopicEye.Left), Clip(Camera.StereoscopicEye.Right));
         }
 
-        internal void Draw(in Frame frame)
+        internal void Draw(in Frame frame, Camera gameplayCamera = null)
         {
+            // Eye projections still determine visibility. During a performance,
+            // only the gameplay overlay draws the markers.
+            drawCamera = gameplayCamera ? gameplayCamera : camera;
             log.Marker(frame.Sides);
             Draw(frame.Left, frame.Right, halfAngle, false);
         }
 
-        internal void DrawCalibration(int angle) => Draw(1, 1, angle, true);
+        internal void DrawCalibration(int angle)
+        {
+            drawCamera = camera;
+            Draw(1, 1, angle, true);
+        }
 
         void Draw(float leftAmount, float rightAmount, int angle, bool calibrating)
         {

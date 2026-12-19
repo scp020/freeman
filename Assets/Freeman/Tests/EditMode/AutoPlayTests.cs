@@ -7,6 +7,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
 using UnityEngine.SceneManagement;
+using UnityEngine.Rendering.Universal;
 
 namespace Freeman.Tests
 {
@@ -620,7 +621,11 @@ namespace Freeman.Tests
             var scene = SceneManager.GetSceneByPath(game.Map.PerformanceScene);
             var sky = game.head.GetComponent<Skybox>();
             var originalSky = RenderSettings.skybox;
-            var originalClear = game.head.GetComponent<Camera>().clearFlags;
+            var eye = head.GetComponent<Camera>();
+            var originalClear = eye.clearFlags;
+            var originalMask = eye.cullingMask;
+            var data = eye.GetUniversalAdditionalCameraData();
+            var originalPost = data.renderPostProcessing;
             var performance = scene.GetRootGameObjects().Single(o => o.name == "GekkouPerformance").transform;
             Assert.AreNotEqual(SceneManager.GetActiveScene(), scene);
             Assert.IsNull(field.Find("Performance origin"), "Must not spawn a second copy.");
@@ -647,6 +652,17 @@ namespace Freeman.Tests
             Assert.IsTrue(performance.gameObject.activeInHierarchy);
             Assert.That(Vector3.Distance(field.InverseTransformPoint(performance.position), game.Map.TrailPosition(0, game.Stride)), Is.LessThan(.0001f));
             Assert.IsFalse(sky.enabled);
+            var foreground = data.cameraStack.Single();
+            Assert.AreSame(eye.transform, foreground.transform.parent);
+            Assert.IsTrue(data.renderPostProcessing);
+            var overlay = foreground.GetUniversalAdditionalCameraData();
+            Assert.AreEqual(CameraRenderType.Overlay, overlay.renderType);
+            Assert.IsTrue(overlay.clearDepth);
+            Assert.IsFalse(overlay.renderPostProcessing);
+            Assert.AreEqual(0, eye.cullingMask & foreground.cullingMask);
+            Assert.AreEqual(originalMask, eye.cullingMask | foreground.cullingMask);
+            Assert.AreNotEqual(0, foreground.cullingMask & (1 << walls.gameObject.layer));
+            Assert.AreEqual(LayerMask.GetMask("RomeOutline", "PerformanceBackground"), eye.cullingMask);
             Assert.IsTrue(performance.Find("Scene/Part1").gameObject.activeInHierarchy);
             Assert.IsFalse(performance.Find("RoutePreview").gameObject.activeInHierarchy);
             Assert.IsFalse(performance.Find("NotePreview").gameObject.activeInHierarchy);
@@ -693,6 +709,24 @@ namespace Freeman.Tests
                 yield return null;
                 Assert.That(game.State, Is.EqualTo(SessionState.Playing));
                 Assert.IsTrue(performance.Find("Scene/" + key.Item2).gameObject.activeInHierarchy, key.Item2);
+                Assert.AreSame(foreground, data.cameraStack.Single());
+                if (key.Item2 == "Part3" || key.Item2 == "Part4")
+                {
+                    var ocean = performance.Find("Scene/" + key.Item2 + "/Water_Realistic_192m");
+                    var block = new MaterialPropertyBlock();
+                    foreach (var surface in ocean.GetComponentsInChildren<MeshRenderer>())
+                    {
+                        Assert.AreNotEqual(0, eye.cullingMask & (1 << surface.gameObject.layer));
+                        surface.GetPropertyBlock(block);
+                        foreach (var property in new[] { "_Enable_Refraction", "_Enable_Caustics",
+                                     "_Enable_Shoreline_Foam", "_Enable_Coastal_Foam" })
+                        {
+                            Assert.IsTrue(block.HasFloat(property), property);
+                            Assert.AreEqual(0f, block.GetFloat(property), property);
+                        }
+                        Assert.IsFalse(((Behaviour)surface.GetComponent("WaterSurfaceCameraInputs")).enabled);
+                    }
+                }
             }
             Render(game.Map.EndBeat + 20);
             Assert.That(game.State, Is.EqualTo(SessionState.Finished));
@@ -700,7 +734,10 @@ namespace Freeman.Tests
             Assert.IsFalse(performance.gameObject.activeInHierarchy, "No performance over the results.");
             Assert.IsTrue(sky.enabled);
             Assert.AreEqual(originalSky, RenderSettings.skybox);
-            Assert.AreEqual(originalClear, game.head.GetComponent<Camera>().clearFlags);
+            Assert.AreEqual(originalClear, eye.clearFlags);
+            Assert.IsEmpty(data.cameraStack);
+            Assert.AreEqual(originalMask, eye.cullingMask);
+            Assert.AreEqual(originalPost, data.renderPostProcessing);
             Assert.That(game.Judge.Perfect, Is.EqualTo(game.Map.Notes.Length));
             Assert.That(head.Find("Freeman Results/Final score").GetComponent<Text>().text, Is.EqualTo("100.00%"));
             Assert.IsFalse(head.Find("Freeman Results/Final grade").gameObject.activeSelf);
