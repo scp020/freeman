@@ -2,6 +2,18 @@
 
 这里保存 freeman 的 Unity 工程、谱面和演出资源。玩家在校准后的场地内选曲、移动，并用手柄完成 Tap、Flick 和 Hold。当前选曲包含《月光》7、13+、《ウミユリ海底譚》6、13、《命日》14、《WARNING×WARNING×WARNING》VER4 和《妄想感傷代償連盟》FREEDOM。
 
+## 从新电脑开始
+
+- [main](https://github.com/scp020/freeman/tree/main) 用于 Unity 开发和本地 APK 构建。Unity 工程、演出素材、谱面、音乐和 Fr 图标都在这个分支。
+- [vibelab](https://github.com/scp020/freeman/tree/vibelab) 是供 PICO 云端打包的独立 Gradle 工程。它不会随 main 自动更新。
+
+在终端执行以下命令，再按下方的「打开工程」和「构建 PICO APK」操作。
+
+```sh
+git clone --branch main --single-branch https://github.com/scp020/freeman.git
+cd freeman
+```
+
 ## 《月光》演出资源
 
 7 级和 13+ 共用演出时间轴。工程已经包含当前版本使用的场景、模型、材质、纹理、烘焙数据和对应的 Unity GUID。直接克隆仓库即可打开，无需另行复制素材目录。编辑时请保留资源对应的 `.meta` 文件。
@@ -82,24 +94,38 @@ PICO 校准沿用透明清屏和关闭移动端 HDR 的默认值。进入演出�
 
 ## 构建 PICO APK
 
-先关闭正在打开同一工程的 Unity 编辑器。在仓库根目录运行以下命令（macOS 示例；其他系统请替换 Unity 可执行文件路径）：
+在 Unity 中切换到 Android，等待编译结束，点击 **Freeman → 构建 PICO 安装包**。输出为 `Builds/SpacePro/freeman.apk`，应用名为 `freeman`，包名为 `com.freeman.rhythmgame`。这个入口使用工程的正式配置，关闭 Development Build。应用图标的原始文件位于 [Tools/Freeman/LauncherIcon](Tools/Freeman/LauncherIcon)，Android 资源和启动清单位于 [Assets/Plugins/Android](Assets/Plugins/Android)。
+
+也可以关闭该工程的编辑器，在仓库根目录用命令行构建。下面的 macOS 示例沿用 Unity Hub 默认安装位置，其他安装位置请调整 `UNITY`。
 
 ```sh
 UNITY="/Applications/Unity/Hub/Editor/6000.3.25f1/Unity.app/Contents/MacOS/Unity"
 mkdir -p Logs
 "$UNITY" -batchmode -quit -projectPath "$PWD" -buildTarget Android \
-  -executeMethod Freeman.Editor.SpaceProBuildOnce.Build -logFile "$PWD/Logs/space-pro-build.log"
+  -executeMethod Freeman.Editor.SpaceProBuildOnce.BuildRelease -logFile "$PWD/Logs/space-pro-build.log"
 ```
 
-产物：`Builds/SpacePro/Freeman-Space-Pro-Dev.apk`（Android ARM64 Development），同目录有构建报告。构建不会自动安装到头显；APK、缓存、日志与签名密钥均不纳入仓库。
+### 安装到头显
 
-日常真机测试使用 `Freeman.Editor.SpaceProBuildOnce.BuildDeviceTest` 作为上述命令的 `-executeMethod`。它生成 `Builds/SpacePro/Freeman-Space-Pro-Device-Test.apk`，应用名为 **Freeman Dev**，与原版 Freeman 分开安装。使用同一签名更新时，运行 `pico-cli app install Builds/SpacePro/Freeman-Space-Pro-Device-Test.apk --replace`。安装完成后，可以拔掉数据线，在头显应用库中打开 Freeman Dev。内置歌曲、谱面和封面随 APK 安装。
+安装 PICO CLI，连接目标头显并允许 USB 调试。首次安装或已安装包与本次构建签名一致时，运行以下命令。
+
+```sh
+pico-cli app install Builds/SpacePro/freeman.apk --replace
+```
+
+安装成功后即可拔线，从头显应用库启动。游戏数据随 APK 安装。新电脑的本地签名可能与另一台电脑或平台签名不同。如果提示签名冲突，请保留原应用和存档，改用原签名或使用独立测试包。请勿把签名私钥提交到仓库。
+
+如需与正式版共存，可以将构建命令中的方法换为 `Freeman.Editor.SpaceProBuildOnce.BuildDeviceTest`，再安装 `Builds/SpacePro/Freeman-Space-Pro-Device-Test.apk`。原始调试入口 `Freeman.Editor.SpaceProBuildOnce.Build` 使用正式包名，仅供调试。
 
 ### Vibe Lab 发布
 
-开发在 [scp020/freeman-code](https://github.com/scp020/freeman-code) 进行。正式提交使用 [scp020/freeman](https://github.com/scp020/freeman) 中独立导出的 Android Gradle 工程。每次更新都从选定的 Unity 提交重新导出、预编译 IL2CPP、核验资源并在干净检出中执行 `:launcher:assembleRelease`。发布仓库的说明记录对应的源码提交和应用版本。
+使用 [PICO 官方要求](https://developer.picoxr.com/document/distribute/pico-vibelab-requirements/)中的 Unity 提交方式。仓库填写 `https://github.com/scp020/freeman`，提交号取自已验证的 `vibelab` 分支。可用以下命令读取其远端完整提交号。
 
-本仓库根目录保留的 `launcher` 和 `unityLibrary` 是早期版本的历史快照。其游戏内容固定在导出时的版本，后续 Unity 编辑不会自动更新快照。请使用发布仓库构建当前正式版。
+```sh
+git ls-remote origin refs/heads/vibelab
+```
+
+更新发布版时，从选定的 main 提交重新导出 Android 工程，预编译 IL2CPP，核验资源和应用图标，然后在独立检出中运行 `:launcher:assembleRelease`。验证后再更新 vibelab，并记录对应的 main 提交。main 根目录下的 `launcher` 和 `unityLibrary` 是旧版导出快照，直接运行那份 Gradle 工程会构建旧游戏。
 
 ## 进入游戏
 
