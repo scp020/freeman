@@ -61,6 +61,8 @@ namespace Freeman
 
         public string Title { get; private set; }
         public string Name { get; private set; }
+        internal string PerformanceScene { get; private set; }
+        internal string PerformancePrefab { get; private set; }
         internal string DifficultyName { get; set; }
         public double Bpm { get; private set; }
         public double OffsetSeconds { get; private set; }
@@ -118,6 +120,8 @@ namespace Freeman
             {
                 Title = (string)song["title"] ?? "Freeman",
                 Name = (string)chart["name"] ?? "Prototype",
+                PerformanceScene = (string)chart["performanceScene"],
+                PerformancePrefab = (string)chart["performancePrefab"],
                 Bpm = Required(song, "bpm"),
                 OffsetSeconds = Required(song, "offset") / 1000,
                 ApproachSeconds = Required(chart, "ar") / 1000,

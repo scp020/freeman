@@ -60,6 +60,7 @@ namespace Freeman
         }
 
         readonly Camera camera;
+        Camera drawCamera;
         readonly Material material;
         readonly Mesh quads;
         readonly MeshRenderer overlay;
@@ -114,7 +115,7 @@ namespace Freeman
         void BeforeCamera(ScriptableRenderContext context, Camera current)
         {
             if (!overlay) return;
-            bool visible = current == camera && drawFrame == Time.frameCount;
+            bool visible = current == drawCamera && drawFrame == Time.frameCount;
             if (overlay.enabled != visible) overlay.enabled = visible;
         }
 
@@ -124,8 +125,10 @@ namespace Freeman
             return new Frame(noteLead, camera.worldToCameraMatrix * stage.localToWorldMatrix);
         }
 
-        internal void Draw(in Frame frame)
+        internal void Draw(in Frame frame, Camera gameplayCamera = null)
         {
+            // During a performance only the gameplay overlay draws the markers.
+            drawCamera = gameplayCamera ? gameplayCamera : camera;
             log.Marker(frame.Sides);
             drawFrame = frame.Sides != Side.None ? Time.frameCount : -1;
             if (frame.Sides == Side.None) return;

@@ -51,7 +51,7 @@ namespace Freeman
         internal bool TutorialPlaying { get; private set; }
         internal bool AutomaticHits => RecordingAutoplay || ThirdPerson || (AutoPlaying && autoPlay.Hit);
         public double? RecordingFrameSeconds { get; set; }
-        public double SongSeconds => State == SessionState.Playing ? (RecordingFrameSeconds ?? (AudioSettings.dspTime - dspStart)) : frozenSeconds;
+        public double SongSeconds => !waitingToStart && State == SessionState.Playing ? (RecordingFrameSeconds ?? (AudioSettings.dspTime - dspStart)) : frozenSeconds;
         public double VisualSongSeconds => stage != null ? stage.RenderSeconds : SongSeconds;
         public double Beat => Map == null ? 0 : Map.SecondsToBeat(SongSeconds);
         public bool LeftTracked { get; private set; }
@@ -79,6 +79,8 @@ namespace Freeman
         readonly List<Behaviour> hiddenRayVisuals = new List<Behaviour>();
         readonly List<LineRenderer> hiddenRays = new List<LineRenderer>();
         double dspStart, frozenSeconds;
+        bool waitingToStart;
+        internal bool WaitingForPerformance => waitingToStart;
         double judgingSeconds;
         bool judging;
         float feedbackUntil;
@@ -182,7 +184,7 @@ namespace Freeman
             foreach (var line in hiddenRays) if (line != null) line.enabled = true;
             hiddenRayVisuals.Clear(); hiddenRays.Clear();
         }
-        void OnDestroy() { actions?.Dispose(); room?.Dispose(); previewSky?.Dispose(); ReleaseChart(); }
+        void OnDestroy() { actions?.Dispose(); ReleaseChart(); room?.Dispose(); previewSky?.Dispose(); }
         void OnApplicationPause(bool paused)
         {
             room?.SetApplicationPaused(paused);
@@ -281,6 +283,7 @@ namespace Freeman
 
         void ReleaseChart()
         {
+            waitingToStart = false;
             if (Judge != null) Judge.Judged -= OnJudged;
             Judge = null;
             HitFeedback?.Dispose(); HitFeedback = null;
@@ -296,11 +299,20 @@ namespace Freeman
             audioSource.Stop();
             if (AutoPlaying && !ThirdPerson) stage.Recenter();
             ResetJudge();
+            State = SessionState.Playing;
+            frozenSeconds = -countdownSeconds;
+            waitingToStart = stage.WaitingForScene;
+            if (waitingToStart) Feedback = "正在加载演出";
+            else StartCountdown();
+        }
+
+        void StartCountdown()
+        {
+            waitingToStart = false;
             dspStart = AudioSettings.dspTime + countdownSeconds;
             ScheduleAudio(0, dspStart);
             ScheduleRecordingTrack(-countdownSeconds);
             Feedback = "GET READY";
-            State = SessionState.Playing;
         }
 
         void ScheduleAudio(double songSeconds, double when)
@@ -325,6 +337,11 @@ namespace Freeman
             else if (State == SessionState.Paused)
             {
                 ResetHandVelocityHistory();
+                if (waitingToStart)
+                {
+                    State = SessionState.Playing;
+                    return;
+                }
                 dspStart = AudioSettings.dspTime - frozenSeconds;
                 if (frozenSeconds < 0) ScheduleAudio(0, dspStart);
                 else if (Map.AudioEnd.HasValue)
@@ -391,6 +408,15 @@ namespace Freeman
             else if (!RecordingAutoplay && pause.WasPressedThisFrame()) TogglePause();
 
             if (stage == null) return;
+            if (waitingToStart && State == SessionState.Playing)
+            {
+                if (stage.WaitingForScene)
+                {
+                    stage.Render(default, default, frozenSeconds);
+                    return;
+                }
+                StartCountdown();
+            }
             double time = SongSeconds;
             if (AutoPlaying && !ThirdPerson) stage.FollowPlayer(Map.SecondsToBeat(time));
             if (AutoPlaying && AutomaticHits)
@@ -428,7 +454,8 @@ namespace Freeman
                     HitFeedback.FlushHaptics(Time.unscaledTimeAsDouble, Judge);
                 }
                 else HitFeedback.ClearPendingHaptics();
-                if (time > Map.BeatToSeconds(Map.EndBeat) + .65 && (TutorialPlaying || !PlayThroughAudio || time >= music.length))
+                bool playOutro = !TutorialPlaying && (PlayThroughAudio || !string.IsNullOrEmpty(Map.PerformanceScene));
+                if (time > Map.BeatToSeconds(Map.EndBeat) + .65 && (!playOutro || time >= music.length))
                 {
                     frozenSeconds = time;
                     if (!TutorialPlaying) audioSource.Stop();

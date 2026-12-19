@@ -6,11 +6,21 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UI;
+using UnityEngine.SceneManagement;
+using UnityEngine.Rendering.Universal;
 
 namespace Freeman.Tests
 {
     public class AutoPlayTests
     {
+        internal static IEnumerator WaitForEnvironment(RhythmGame game)
+        {
+            float timeout = Time.realtimeSinceStartup + 60;
+            while (game.WaitingForPerformance && Time.realtimeSinceStartup < timeout) yield return null;
+            Assert.IsFalse(game.WaitingForPerformance, "Timed out loading the song environment.");
+            Assert.IsTrue(SceneManager.GetSceneByPath(game.Map.PerformanceScene).isLoaded);
+        }
+
         [TestCase("Gekkou", "constraint")]
         [TestCase("Gekkou", "freedom")]
         [TestCase("UmiyuriKaiteitan", "constraint")]
@@ -265,6 +275,7 @@ namespace Freeman.Tests
             head.LookAt(poster);
             Assert.IsTrue(room.Update(true, false, false, default));
             Assert.IsTrue(!game.AutomaticTurn && game.AutoPlaying && game.AutomaticHits);
+            yield return WaitForEnvironment(game);
             Assert.IsFalse(entry.gameObject.activeInHierarchy);
             var field = game.transform.Find("Freeman Playfield (Runtime)");
             var facing = field.rotation;
@@ -346,6 +357,7 @@ namespace Freeman.Tests
             Step(room, Vector2.left);
             Assert.IsTrue(room.Update(true, false, false, default));
             Assert.IsTrue(game.ThirdPerson && game.AutomaticHits);
+            yield return WaitForEnvironment(game);
             var field = game.transform.Find("Freeman Playfield (Runtime)");
             var actor = field.Find("Auto player");
             var original = new Pose(field.position, field.rotation);
@@ -408,6 +420,7 @@ namespace Freeman.Tests
                 Assert.True(room.Update(true, false, false, default));
                 Assert.True(game.AutoPlaying);
                 Assert.AreEqual(turn, game.AutomaticTurn);
+                yield return WaitForEnvironment(game);
                 Assert.False(game.ThirdPerson || game.AutomaticHits);
                 var field = game.transform.Find("Freeman Playfield (Runtime)");
                 Assert.IsNull(field.Find("Auto player"));
@@ -441,7 +454,7 @@ namespace Freeman.Tests
                 Assert.That(Quaternion.Angle(facing, field.rotation), Is.EqualTo(turn ? 45 : 0).Within(.02));
                 var position = field.TransformPoint(game.Map.TrailPosition(17, game.Stride));
                 Assert.Less(RhythmRoomArea.Horizontal(position - head.position).magnitude, .001f);
-                Render(game.Map.EndBeat + 8);
+                Render(game.Map.EndBeat + 20);
                 Assert.AreEqual(SessionState.Finished, game.State);
                 Assert.IsEmpty(scores.Read("Gekkou", "freedom", ScoreHistory.Order.Time, game.Judge.MaxScore));
                 game.RecordingFrameSeconds = null;
@@ -453,6 +466,7 @@ namespace Freeman.Tests
             Toggle(room);
             Assert.IsTrue(room.Update(true, false, false, default));
             Assert.IsFalse(game.AutoPlaying || game.AutomaticHits || game.ThirdPerson);
+            yield return WaitForEnvironment(game);
             yield return new ExitPlayMode();
         }
 
@@ -597,6 +611,19 @@ namespace Freeman.Tests
             Assert.That(room.OpenWorkshop(), Is.False);
             Assert.That(game.State, Is.EqualTo(SessionState.Playing));
             var field = game.transform.Find("Freeman Playfield (Runtime)");
+            yield return WaitForEnvironment(game);
+            var scene = SceneManager.GetSceneByPath(game.Map.PerformanceScene);
+            var sky = game.head.GetComponent<Skybox>();
+            var originalSky = RenderSettings.skybox;
+            var eye = head.GetComponent<Camera>();
+            var originalClear = eye.clearFlags;
+            var originalMask = eye.cullingMask;
+            var data = eye.GetUniversalAdditionalCameraData();
+            var originalPost = data.renderPostProcessing;
+            var performance = scene.GetRootGameObjects().Single(o => o.name == "GekkouPerformance").transform;
+            Assert.AreNotEqual(SceneManager.GetActiveScene(), scene);
+            Assert.IsNull(field.Find("Performance origin"), "Must not spawn a second copy.");
+            Assert.IsFalse(performance.gameObject.activeInHierarchy, "Hidden during countdown.");
             var walls = field.Find("Playfield walls");
             var prompts = head.Find("Playback prompts");
             Assert.That(head.Find("Freeman HUD"), Is.Null);
@@ -616,6 +643,25 @@ namespace Freeman.Tests
                 }
             }
             Render(0);
+            Assert.IsTrue(performance.gameObject.activeInHierarchy);
+            Assert.That(Vector3.Distance(field.InverseTransformPoint(performance.position), game.Map.TrailPosition(0, game.Stride)), Is.LessThan(.0001f));
+            Assert.IsFalse(sky.enabled);
+            var foreground = data.cameraStack.Single();
+            Assert.AreSame(eye.transform, foreground.transform.parent);
+            Assert.IsTrue(data.renderPostProcessing);
+            var overlay = foreground.GetUniversalAdditionalCameraData();
+            Assert.AreEqual(CameraRenderType.Overlay, overlay.renderType);
+            Assert.IsTrue(overlay.clearDepth);
+            Assert.IsFalse(overlay.renderPostProcessing);
+            Assert.AreEqual(0, eye.cullingMask & foreground.cullingMask);
+            Assert.AreEqual(originalMask, eye.cullingMask | foreground.cullingMask);
+            Assert.AreNotEqual(0, foreground.cullingMask & (1 << walls.gameObject.layer));
+            Assert.AreEqual(LayerMask.GetMask("RomeOutline", "PerformanceBackground"), eye.cullingMask);
+            Assert.IsTrue(performance.Find("Scene/Part1").gameObject.activeInHierarchy);
+            Assert.IsFalse(performance.Find("RoutePreview").gameObject.activeInHierarchy);
+            Assert.IsFalse(performance.Find("NotePreview").gameObject.activeInHierarchy);
+            Assert.IsEmpty(performance.GetComponentsInChildren<Camera>().Where(c => c.enabled));
+            Assert.IsEmpty(performance.GetComponentsInChildren<AudioListener>().Where(c => c.enabled));
             Assert.That(game.Judge.Perfect, Is.GreaterThan(0));
             Assert.IsFalse(prompts.gameObject.activeSelf);
             VerifyBoards();
@@ -645,13 +691,47 @@ namespace Freeman.Tests
             Assert.That(game.State, Is.EqualTo(SessionState.Paused));
             var paused = field.rotation;
             Render(24);
+            Assert.IsTrue(performance.gameObject.activeInHierarchy);
+            Assert.That(game.VisualSongSeconds, Is.EqualTo(game.Map.BeatToSeconds(17)).Within(.0001));
             VerifyBoards();
             Assert.IsTrue(prompts.gameObject.activeSelf);
             Assert.That(Quaternion.Angle(paused,field.rotation), Is.LessThan(.01));
             Tick(x:true);
-            Render(game.Map.EndBeat + 8);
+            foreach (var key in new[] { (12d, "Part1"), (42d, "TR"), (50d, "Part2"), (100d, "Part3"), (130d, "Part4"), (146d, "TR_final"), (147.75d, "TR_final") })
+            {
+                Render(game.Map.SecondsToBeat(key.Item1));
+                yield return null;
+                Assert.That(game.State, Is.EqualTo(SessionState.Playing));
+                Assert.IsTrue(performance.Find("Scene/" + key.Item2).gameObject.activeInHierarchy, key.Item2);
+                Assert.AreSame(foreground, data.cameraStack.Single());
+                if (key.Item2 == "Part3" || key.Item2 == "Part4")
+                {
+                    var ocean = performance.Find("Scene/" + key.Item2 + "/Water_Realistic_192m");
+                    var block = new MaterialPropertyBlock();
+                    foreach (var surface in ocean.GetComponentsInChildren<MeshRenderer>())
+                    {
+                        Assert.AreNotEqual(0, eye.cullingMask & (1 << surface.gameObject.layer));
+                        surface.GetPropertyBlock(block);
+                        foreach (var property in new[] { "_Enable_Refraction", "_Enable_Caustics",
+                                     "_Enable_Shoreline_Foam", "_Enable_Coastal_Foam" })
+                        {
+                            Assert.IsTrue(block.HasFloat(property), property);
+                            Assert.AreEqual(0f, block.GetFloat(property), property);
+                        }
+                        Assert.IsFalse(((Behaviour)surface.GetComponent("WaterSurfaceCameraInputs")).enabled);
+                    }
+                }
+            }
+            Render(game.Map.EndBeat + 20);
             Assert.That(game.State, Is.EqualTo(SessionState.Finished));
             Assert.IsFalse(walls.gameObject.activeSelf);
+            Assert.IsFalse(performance.gameObject.activeInHierarchy, "No performance over the results.");
+            Assert.IsTrue(sky.enabled);
+            Assert.AreEqual(originalSky, RenderSettings.skybox);
+            Assert.AreEqual(originalClear, eye.clearFlags);
+            Assert.IsEmpty(data.cameraStack);
+            Assert.AreEqual(originalMask, eye.cullingMask);
+            Assert.AreEqual(originalPost, data.renderPostProcessing);
             Assert.That(game.Judge.Perfect, Is.EqualTo(game.Map.Notes.Length));
             Assert.That(head.Find("Freeman Results/Final score").GetComponent<Text>().text, Is.EqualTo("100.00%"));
             Assert.IsFalse(head.Find("Freeman Results/Final grade").gameObject.activeSelf);
@@ -833,12 +913,16 @@ namespace Freeman.Tests
             Assert.That(game.State, Is.EqualTo(SessionState.Playing));
             game.SendMessage("LateUpdate");
             VerifyBoards();
+            Assert.IsFalse(performance.gameObject.activeInHierarchy, "Replay starts with a fresh countdown.");
             game.SendMessage("OnApplicationFocus", false);
             game.SendMessage("OnApplicationFocus", true);
             Assert.That(game.State, Is.EqualTo(SessionState.Paused));
             Tick(b:true);
             Assert.That(game.AutoPlaying, Is.False);
             Assert.That(game.Map, Is.Null);
+            float unloadDeadline = Time.realtimeSinceStartup + 15;
+            while (scene.isLoaded && Time.realtimeSinceStartup < unloadDeadline) yield return null;
+            Assert.IsFalse(scene.isLoaded);
             Tick();
             Assert.IsTrue(room.InLobby);
             Assert.IsTrue(poster.gameObject.activeInHierarchy);
