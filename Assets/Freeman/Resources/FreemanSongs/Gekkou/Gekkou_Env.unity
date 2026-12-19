@@ -23710,7 +23710,7 @@ PrefabInstance:
     - target: {fileID: 3741875355821806398, guid: ecb0a4a176edd4ddeb290f5f67ff191d, type: 3}
       propertyPath: bakedClip
       value: 
-      objectReference: {fileID: 4900000, guid: 21984ee14c3fb49b782db62bada9ee56, type: 3}
+      objectReference: {fileID: 4900000, guid: c4e82c6dbf0de44c0af227eeace9c2a9, type: 3}
     - target: {fileID: 3741875355821806398, guid: ecb0a4a176edd4ddeb290f5f67ff191d, type: 3}
       propertyPath: playbackTime
       value: 4.11

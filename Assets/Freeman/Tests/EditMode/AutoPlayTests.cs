@@ -622,6 +622,8 @@ namespace Freeman.Tests
             var originalPost = data.renderPostProcessing;
             var performance = scene.GetRootGameObjects().Single(o => o.name == "GekkouPerformance").transform;
             Assert.AreNotEqual(SceneManager.GetActiveScene(), scene);
+            Assert.IsTrue(performance.GetComponentsInChildren<IWhitePetals>(true).Any(fx => fx.BakedDuration > 0),
+                "The environment needs a playable baked petal clip.");
             Assert.IsNull(field.Find("Performance origin"), "Must not spawn a second copy.");
             Assert.IsFalse(performance.gameObject.activeInHierarchy, "Hidden during countdown.");
             var walls = field.Find("Playfield walls");
