@@ -16,16 +16,20 @@ Shader "Freeman/Note Edge Guide"
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+
             CBUFFER_START(UnityPerMaterial)
                 float4 _Sides; // Left and right marker intensities.
                 float4 _LeftRay, _RightRay;
-                float4 _TriangleInk; // Premultiplied.
+                float _Opacity;
                 float _AnchorFraction, _InsetTan, _RadiusTan;
             CBUFFER_END
 
             struct Attributes
             {
                 float3 position : POSITION;
+                float3 normal : NORMAL;
+                float3 profile : TEXCOORD0; // side, radius, bevel / crown
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -35,6 +39,8 @@ Shader "Freeman/Note Edge Guide"
                 float2 local : TEXCOORD0;
                 half level : TEXCOORD1;
                 float sideDistance : TEXCOORD2;
+                float2 profile : TEXCOORD3;
+                half3 normal : TEXCOORD4;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -46,15 +52,15 @@ Shader "Freeman/Note Edge Guide"
 
             Varyings Vert(Attributes input)
             {
-                Varyings output;
+                Varyings output = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
-                bool left = input.position.x < 0;
+                bool left = input.profile.x < 0;
                 float side = left ? -1 : 1;
                 output.level = left ? _Sides.x : _Sides.y;
                 output.sideDistance = 1;
                 float2 edges = float2(ProjectBearing(_LeftRay.xyz, -1), ProjectBearing(_RightRay.xyz, 1));
-                float t = input.position.z;
+
                 // Anchor each marker in this eye's visible span, then rotate it inward.
                 edges = clamp(edges, -1, 1);
                 float anchor = lerp(edges.x, edges.y, left ? _AnchorFraction : 1 - _AnchorFraction);
@@ -67,16 +73,72 @@ Shader "Freeman/Note Edge Guide"
                 float3 up = normalize(float3(0, 1, axisXY.y));
                 float3 outward = side * cross(axis, up);
 
-                // Only rasterize a small quad tangent to the viewing direction.
-                // Leave room for antialiasing around the unit circumcircle.
-                output.local = float2(2 * t - 1, input.position.y) * 1.2;
-                float3 ray = axis + (outward * output.local.x + up * output.local.y) * _RadiusTan;
+                // Lift the crown towards each eye while the outer rim stays on
+                // the original 5-degree tangent circle. Both eyes share the same cuts.
+                output.local = input.position.xy;
+                output.profile = input.profile.yz;
+                output.normal = input.normal;
+                float3 ray = axis + (outward * input.position.x + up * input.position.y
+                                  - axis * input.position.z) * _RadiusTan;
                 float2 xy = ray.xy * scale + ray.z * shift;
                 // Blend each half of the view only once if the triangles overlap.
                 if (min(_Sides.x, _Sides.y) > 0)
                     output.sideDistance = side * (xy.x + ray.z * (edges.x + edges.y) * .5);
                 output.positionCS = float4(xy * (output.level > 0 ? 1 : 0), -.5 * ray.z, -ray.z);
                 return output;
+            }
+
+            float Ridge(float r, float center, float width, float pixel)
+            {
+                float d = abs(r - center);
+                return (1 - smoothstep(max(0., width - pixel), width + pixel, d))
+                     * min(1., 1.6 * width / pixel);
+            }
+
+            // Polished edges and a deeper, faceted face. Work in linear light.
+            // All highlights are fixed to the small prism, with no travelling glints.
+            half3 Ice(float2 p, float2 profile, half3 normal)
+            {
+                float r = profile.x;
+                float pixel = max(.001, .55 * fwidth(r));
+                float key = saturate(dot(normal, float3(-.38, .81, .45)));
+                float sky = saturate(.47 + .59 * p.y - .18 * p.x);
+                float3 reflected = reflect(float3(0, 0, -1), normal);
+                float highlight = saturate(.54 * p.y - .34 * p.x + .74 * reflected.y);
+                const half3 ink = half3(.002, .032, .035);
+                const half3 jade = half3(.001, .52, .235);
+                const half3 mint = half3(.028, .94, .60);
+                const half3 frost = half3(.72, 1., .95);
+
+                half3 col;
+                if (profile.y > .5)
+                {
+                    // The three central facets pick up the sky at different angles.
+                    float sheen = smoothstep(.18, .55, highlight);
+                    col = ink + jade * (.045 + .19 * sky + .16 * reflected.y);
+                    col += mint * (.14 * r * r + .18 * sheen);
+                    col += frost * (.07 * sheen * sheen);
+                }
+                else
+                {
+                    // A deep channel separates the raised rails. Mirror the broad
+                    // reflections across the field so both cues carry equal weight.
+                    float rim = smoothstep(.74, .97, r);
+                    float glint = pow(saturate(key), 6.);
+                    float facet = .52 + .48 * sin(5.4 * p.x - 3.2 * p.y + 2.1 * reflected.x);
+                    col = ink + jade * (.04 + .20 * rim + .15 * key);
+                    col += mint * (.10 * sky + .38 * glint + .23 * facet * key);
+                    col += frost * (.30 * glint * facet + .12 * highlight);
+                }
+
+                // Confine the two soft shoulders and their bright cores to the glass.
+                float outer = abs(r - .87);
+                float inner = abs(r - .64);
+                col += mint * (.60 * exp2(-outer * 27.) + .40 * exp2(-inner * 24.));
+                col += frost * ((.78 + .36 * sky) * Ridge(r, .87, .018, pixel)
+                              + (.52 + .24 * sky) * Ridge(r, .64, .013, pixel));
+                col += (mint * .52 + frost * .23) * Ridge(r, .992, .012, pixel);
+                return saturate(col);
             }
 
             half4 Frag(Varyings input) : SV_Target
@@ -87,7 +149,12 @@ Shader "Freeman/Note Edge Guide"
                 float2 p = input.local;
                 float d = max(-p.x, .5 * p.x + .8660254 * abs(p.y)) - .5;
                 half coverage = saturate(.5 - d / max(fwidth(d), 1e-6));
-                return _TriangleInk * (coverage * input.level * step(0, input.sideDistance));
+                half3 color = Ice(p, input.profile, input.normal);
+                #if defined(UNITY_COLORSPACE_GAMMA)
+                    color = LinearToSRGB(color);
+                #endif
+                half alpha = _Opacity * coverage * input.level * step(0, input.sideDistance);
+                return half4(color * alpha, alpha);
             }
             ENDHLSL
         }

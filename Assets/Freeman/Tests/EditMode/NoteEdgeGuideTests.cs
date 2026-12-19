@@ -126,7 +126,7 @@ namespace Freeman.Tests
                 var rows = File.ReadAllLines(file);
                 Assert.AreEqual(2, rows.Length);
                 StringAssert.Contains("event=play source=fixed playerDeg=[-40.00,40.00] fovDeg=80.00 triggerDeg=[-50.00,50.00]", rows[0]);
-                StringAssert.Contains("triangleInsetDeg=4.00 circumdiameterDeg=5.00 triangleAlpha=0.60 fadeStart=1.7 fadeComplete=1.5", rows[0]);
+                StringAssert.Contains("triangleInsetDeg=4.00 circumdiameterDeg=5.00 triangleAlpha=1.00 fadeStart=1.7 fadeComplete=1.5", rows[0]);
                 StringAssert.Contains("eye=Mono", rows[1]);
                 StringAssert.Contains("leftTriangleDeg=-33.06 rightTriangleDeg=33.06", rows[1]);
                 foreach (var side in new[] { Side.None, Side.Left, Side.Left, Side.Both, Side.Right, Side.None })
@@ -148,9 +148,6 @@ namespace Freeman.Tests
 
         static void CheckTrianglesOnly(Texture2D pixels, Side sides, float level = 1)
         {
-            Color ink = new Color(11f / 255, 79f / 255, 58f / 255);
-            if (QualitySettings.activeColorSpace == ColorSpace.Linear) ink = ink.linear;
-            Color expectedInk = ink * (.6f * level);
             // Project the three expected vertices independently of the shader.
             // These cameras have a 90 degree square frustum, even on non-square targets.
             int width = pixels.width, height = pixels.height;
@@ -178,6 +175,7 @@ namespace Freeman.Tests
                 int start = side == Side.Left ? 0 : width / 2;
                 int end = start + width / 2;
                 int count = 0;
+                float darkest = 1, brightest = 0;
                 for (int y = 0; y < height; y++)
                 for (int x = start; x < end; x++)
                 {
@@ -189,14 +187,21 @@ namespace Freeman.Tests
                     if ((sides & side) != 0 && distance > 0)
                     {
                         count++;
-                        if (Mathf.Abs(c.r - expectedInk.r) > .01f || Mathf.Abs(c.g - expectedInk.g) > .01f ||
-                            Mathf.Abs(c.b - expectedInk.b) > .01f || Mathf.Abs(c.a - expectedInk.a) > .01f)
-                            Assert.Fail($"Expected {side} triangle at {x},{y}, got {c}");
+                        // A bright bevel and a dark centre share the same opacity.
+                        if (Mathf.Abs(c.a - level) > .01f || c.g < c.r - .01f ||
+                            c.g < c.b - .01f || c.g > c.a + .01f)
+                            Assert.Fail($"Expected {side} jade crystal at {x},{y} with alpha {level}, got {c}");
+                        darkest = Mathf.Min(darkest, c.g / level);
+                        brightest = Mathf.Max(brightest, c.g / level);
                     }
                     else if (c.a > .01f || c.maxColorComponent > .01f)
                         Assert.Fail($"Expected a clear background at {x},{y}, got {c}");
                 }
-                if ((sides & side) != 0) Assert.Greater(count, 0);
+                if ((sides & side) != 0)
+                {
+                    Assert.Greater(count, 0);
+                    Assert.Greater(brightest - darkest, .25f, "Missing contrast between bevel and centre");
+                }
             }
         }
 
