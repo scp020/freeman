@@ -13,6 +13,13 @@
     "o": -20,
     "diffs": [
         {
+            "id": "constraint",
+            "name": "CONSTRAINT",
+            "diff": 7,
+            "rank": 1,
+            "mapper": "叶帅"
+        },
+        {
             "id": "freedom",
             "name": "FREEDOM",
             "diff": 13.5,
