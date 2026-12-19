@@ -477,7 +477,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Freeman.Runtime::Freeman.RhythmGame
   songMetadata: {fileID: 4900000, guid: f1c9bf11b116b48ae8e81642cec58416, type: 3}
   beatmapJson: {fileID: 4900000, guid: d97f24ecc777944e68f97f80ef37d6f9, type: 3}
-  music: {fileID: 8300000, guid: a415c50cbe9eb4557a7c92e954c88b5f, type: 3}
+  music: {fileID: 8300000, guid: a1656ae8479144c2b814580246d14e39, type: 3}
   head: {fileID: 1901217839}
   leftController: {fileID: 2068245776}
   rightController: {fileID: 2068245775}
@@ -487,7 +487,6 @@ MonoBehaviour:
   floorMaterial: {fileID: 2100000, guid: bd7d6ef11d0934a2da7ed1ce384cb286, type: 2}
   handDotShader: {fileID: 4800000, guid: c17aac314e9e4f08b1ede530c72880cb, type: 3}
   useIceNotes: 1
-  showTapPredictionRay: 0
   goldChords: 1
   tapHitSound: {fileID: 8300000, guid: 461ffa0c895b48c48a77f86c567966f4, type: 3}
   flickHitSound: {fileID: 8300000, guid: 34ad05d46c4e44d391018960bad1153a, type: 3}
@@ -505,7 +504,6 @@ MonoBehaviour:
     holdCompleteDuration: 0.025
     particlesEnabled: 1
   reach: 0.7
-  tapPredictionSeconds: 0.25
   countdownSeconds: 2
   previewRoom: 1
 --- !u!82 &1337766975
@@ -519,7 +517,7 @@ AudioSource:
   serializedVersion: 4
   OutputAudioMixerGroup: {fileID: 0}
   m_audioClip: {fileID: 0}
-  m_Resource: {fileID: 8300000, guid: a415c50cbe9eb4557a7c92e954c88b5f, type: 3}
+  m_Resource: {fileID: 8300000, guid: a1656ae8479144c2b814580246d14e39, type: 3}
   m_PlayOnAwake: 0
   m_Volume: 0.65
   m_Pitch: 1

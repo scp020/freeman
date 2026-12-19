@@ -64,7 +64,9 @@ assert stats["Requests"] <= stats["HapticEvents"]
 assert stats["ResidualParticles"] == 0
 provenance = json.loads((content / "UPSTREAM_PROVENANCE.json").read_text())
 for entry in provenance["files"]:
-    path = content / Path(entry["path"]).name
+    name = Path(entry["path"]).name
+    folder = root / "Assets/Freeman/Resources/FreemanSongs/UmiyuriKaiteitan" if name.endswith(".mp3") else content
+    path = folder / name
     assert hashlib.sha256(path.read_bytes()).hexdigest() == entry["sha256"], path
 report = {"passed": True, "nativeParticleSamples": len(observed), "uniqueSuccessfulEvents": len(successful),
           "maxima": maxima, "counts": stats, "contentHashesUnchanged": True,

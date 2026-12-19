@@ -31,7 +31,7 @@ namespace Freeman.Editor
             string content = "Assets/Freeman/Content/UmiyuriKaiteitan/";
             game.songMetadata = AssetDatabase.LoadAssetAtPath<TextAsset>(content + "index.json");
             game.beatmapJson = AssetDatabase.LoadAssetAtPath<TextAsset>(content + "ovo.json");
-            game.music = AssetDatabase.LoadAssetAtPath<AudioClip>(content + "UmiyuriKaiteitan.mp3");
+            game.music = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Freeman/Resources/FreemanSongs/UmiyuriKaiteitan/UmiyuriKaiteitan.mp3");
             game.tapHitSound = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Freeman/Content/HitSounds/Tap.wav");
             game.flickHitSound = AssetDatabase.LoadAssetAtPath<AudioClip>("Assets/Freeman/Content/HitSounds/Flick.wav");
             game.handDotShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Freeman/Shaders/HandDot.shader");

@@ -23,6 +23,13 @@ namespace Freeman.Tests
             if (preview.IsValid()) EditorSceneManager.ClosePreviewScene(preview);
         }
 
+        [Test]
+        public void PrototypeUsesTheSameMusicAsTheSongLibrary()
+        {
+            Assert.IsNotNull(game.music);
+            Assert.AreSame(Resources.Load<AudioClip>("FreemanSongs/UmiyuriKaiteitan/UmiyuriKaiteitan"), game.music);
+        }
+
         [TestCase(false, "Tap")]
         [TestCase(true, "Flick")]
         public void SceneReferencesPreloadedPcm(bool flick, string name)
