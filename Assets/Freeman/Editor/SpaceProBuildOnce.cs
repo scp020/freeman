@@ -9,6 +9,11 @@ namespace Freeman.Editor
 {
     public static class SpaceProBuildOnce
     {
+        [MenuItem("Freeman/构建 PICO 安装包")]
+        public static void BuildRelease() => BuildApk(
+            PlayerSettings.GetApplicationIdentifier(BuildTargetGroup.Android), PlayerSettings.productName,
+            "Builds/SpacePro/freeman.apk", BuildOptions.None);
+
         public static void Build() => BuildApk("com.freeman.rhythmgame", "Freeman",
             "Builds/SpacePro/Freeman-Space-Pro-Dev.apk", BuildOptions.Development | BuildOptions.AllowDebugging);
 
