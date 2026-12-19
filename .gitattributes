@@ -1,0 +1,5 @@
+unityLibrary/src/main/assets/bin/Data/** binary
+*.so binary
+*.aar binary
+*.jar binary
+*.png binary
