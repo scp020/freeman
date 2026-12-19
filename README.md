@@ -1,10 +1,10 @@
 # Freeman · PICO 空间音游
 
-这是 Freeman 的 Unity/PICO 私有开发仓库，不含原网页版。玩家在校准后的场地内选曲、移动，并用手柄完成 Tap、Flick 和 Hold。当前选曲包含《月光》7、13+、《ウミユリ海底譚》6、13、《命日》14、《WARNING×WARNING×WARNING》VER4 和《妄想感傷代償連盟》FREEDOM。
+这里保存 freeman 的 Unity 工程、谱面和演出资源。玩家在校准后的场地内选曲、移动，并用手柄完成 Tap、Flick 和 Hold。当前选曲包含《月光》7、13+、《ウミユリ海底譚》6、13、《命日》14、《WARNING×WARNING×WARNING》VER4 和《妄想感傷代償連盟》FREEDOM。
 
-## 《月光》开发测试所需素材
+## 《月光》演出资源
 
-本分支保留完整的演出场景和原始 GUID。首次用 Unity 打开项目前，请从团队取得授权的 `PrivateAssets` 资源目录，把其中的 `Assets/` 合并到仓库根目录的 `Assets/`，保留所有 `.meta` 文件。缺少素材时，请先补齐再保存场景或打包，避免丢失 Prefab 引用。
+7 级和 13+ 共用演出时间轴。工程已经包含当前版本使用的场景、模型、材质、纹理、烘焙数据和对应的 Unity GUID。直接克隆仓库即可打开，无需另行复制素材目录。编辑时请保留资源对应的 `.meta` 文件。
 
 | 路径（相对 `Assets/`） | 团队提供的内容 |
 | --- | --- |
@@ -95,19 +95,11 @@ mkdir -p Logs
 
 日常真机测试使用 `Freeman.Editor.SpaceProBuildOnce.BuildDeviceTest` 作为上述命令的 `-executeMethod`。它生成 `Builds/SpacePro/Freeman-Space-Pro-Device-Test.apk`，应用名为 **Freeman Dev**，与原版 Freeman 分开安装。使用同一签名更新时，运行 `pico-cli app install Builds/SpacePro/Freeman-Space-Pro-Device-Test.apk --replace`。安装完成后，可以拔掉数据线，在头显应用库中打开 Freeman Dev。内置歌曲、谱面和封面随 APK 安装。
 
-### Vibe Lab 构建
+### Vibe Lab 发布
 
-Vibe Lab 在仓库根目录运行 Gradle。使用 JDK 17、Gradle 8.11.1、Android SDK Platform 36 和 Android SDK Build Tools 36.0.0。将 `ANDROID_HOME` 指向 SDK 目录后执行以下命令。
+开发在 [scp020/freeman-code](https://github.com/scp020/freeman-code) 进行。正式提交使用 [scp020/freeman](https://github.com/scp020/freeman) 中独立导出的 Android Gradle 工程。每次更新都从选定的 Unity 提交重新导出、预编译 IL2CPP、核验资源并在干净检出中执行 `:launcher:assembleRelease`。发布仓库的说明记录对应的源码提交和应用版本。
 
-```sh
-gradle --no-daemon --console=plain assembleRelease --no-parallel --max-workers=2 --no-configuration-cache -x lintVitalRelease
-```
-
-本地需要一并运行 Release lint 时，可用 `gradle assembleRelease`。如果 lint 报 `For input string: "37.0"`，请将 `ANDROID_HOME` 指向包含 Platform 36 和 Build Tools 36.0.0、未安装 `android-37.0` 的独立 SDK 目录。无需改动 Unity 自带的 SDK。
-
-产物为 `launcher/build/outputs/apk/release/launcher-release-unsigned.apk`。应用包名为 `com.freeman.rhythmgame`，版本为 `0.1.0`，仅支持 ARM64。签名由发布环节处理，平台可通过 Gradle 初始化脚本指定版本号。
-
-`launcher` 和 `unityLibrary` 保存从 [Unity 源码 39d1d12](https://github.com/scp020/freeman/tree/39d1d124902e45c066c5c880b6ee6b2c82ff01c7) 导出的发布快照，包含已编译的 IL2CPP 动态库和游戏数据。Gradle 只打包这份快照。修改 Unity 脚本、场景、谱面或插件后，请重新导出 Android 工程、编译 Release 版 IL2CPP 并同步更新快照，再提交到 Vibe Lab。保留根目录 Gradle 配置，避免带入本机 SDK 路径、密钥和构建缓存。
+本仓库根目录保留的 `launcher` 和 `unityLibrary` 是早期版本的历史快照。其游戏内容固定在导出时的版本，后续 Unity 编辑不会自动更新快照。请使用发布仓库构建当前正式版。
 
 ## 进入游戏
 
@@ -322,4 +314,4 @@ Hold 必须先击中起手音符。Tap 起手使用普通 Tap 的速度、预测
 
 选曲大厅的五首歌曲、封面及七张谱面来自 [fnHoj/freeman 的 dc01b92](https://github.com/fnHoj/freeman/tree/dc01b92d38aa97685cc19e36fd1e55374f326656/beatmaps)。《月光》默认选中 FREEDOM 13+，向上拨摇杆可选择 CONSTRAINT 7。《WARNING×WARNING×WARNING》仅收录 VER4。《命日》已由 DEBUG 改名为 LIBERITY 14，原有成绩仍显示在同一排行榜。
 
-原型 Tap/Flick 音效来自 `phigros.work` 的社区整理，官方再分发许可尚未核实。本仓库用于私有开发，不另行授予第三方音乐、封面、谱面、音效或 SDK 的使用或再分发许可；对外分享工程或 APK 前请确认授权或替换相应素材。
+原型 Tap/Flick 音效来自 `phigros.work` 的社区整理，官方再分发许可尚未核实。音乐、封面、谱面、音效、场景素材和 SDK 各自适用其权利人的授权条款。使用或再分发前请确认授权范围。

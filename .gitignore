@@ -69,18 +69,3 @@ local.properties
 /.pico/
 /.pico-setup-resources.*.tmp/
 # <<< pico-cli managed <<<
-
-# Team-supplied assets and baked environment data (keep their .meta files locally).
-/Assets/ScansFactory/
-/Assets/ScansFactory.meta
-/Assets/WaterSystem/
-/Assets/WaterSystem.meta
-/Assets/Freeman/Artset/Cartoon & Stylized HDRI sky Pack 02/
-/Assets/Freeman/Artset/Cartoon & Stylized HDRI sky Pack 02.meta
-/Assets/Freeman/Artset/IvyTree/*.asset*
-/Assets/Freeman/Artset/IvyTree/*.png*
-/Assets/Freeman/Artset/RomePavers/*.asset*
-/Assets/Freeman/Artset/RomePavers/*.png*
-/Assets/Freeman/Resources/FreemanSongs/Gekkou/Gekkou_Env/LightingData.asset*
-/Assets/Freeman/Resources/FreemanSongs/Gekkou/Gekkou_Env/Lightmap-*
-/Assets/Freeman/Resources/FreemanSongs/Gekkou/Gekkou_Env/ReflectionProbe-*
