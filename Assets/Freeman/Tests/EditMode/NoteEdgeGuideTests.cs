@@ -80,32 +80,32 @@ namespace Freeman.Tests
 
         [TestCase(-1)]
         [TestCase(1)]
-        public void TurnCueStartsStrictlyBeyondSixtyDegrees(int sign)
+        public void TurnCueStartsStrictlyBeyondFiftyDegrees(int sign)
         {
             var frame = View();
             foreach (float depth in new[] { .25f, 1f, 3f })
             {
-                foreach (float degrees in new[] { 50f, 55f, 59.99f, 60f })
+                foreach (float degrees in new[] { 40f, 45f, 49.99f, 50f })
                 {
                     float x = sign * depth * Mathf.Tan(degrees * Mathf.Deg2Rad);
                     frame.Include(NoteState.Pending, .3, new Vector3(x, 2, -depth));
                     Assert.AreEqual(Side.None, frame.Sides, $"At {degrees}° and depth {depth}");
                 }
             }
-            frame.Include(NoteState.Pending, .3, new Vector3(sign * Mathf.Tan(60.01f * Mathf.Deg2Rad), 0, -1));
+            frame.Include(NoteState.Pending, .3, new Vector3(sign * Mathf.Tan(50.01f * Mathf.Deg2Rad), 0, -1));
             Assert.AreEqual(sign < 0 ? Side.Left : Side.Right, frame.Sides);
         }
 
         [Test]
-        public void LogUsesFixedFiftyDegreeViewClippedPerEye()
+        public void LogUsesFixedFortyDegreeViewClippedPerEye()
         {
             var view = Matrix4x4.Scale(new Vector3(1, 1, -1));
             var clip = Matrix4x4.Perspective(110, 1, .01f, 100) * view;
             string fields = NoteEdgeLog.Ranges(clip);
-            StringAssert.Contains("visibleDeg=[-50.00,50.00]", fields);
-            StringAssert.Contains("leftTriangleDeg=-43.01 rightTriangleDeg=43.01", fields);
+            StringAssert.Contains("visibleDeg=[-40.00,40.00]", fields);
+            StringAssert.Contains("leftTriangleDeg=-33.06 rightTriangleDeg=33.06", fields);
             var shifted = Matrix4x4.Frustum(-1.2f, .8f, -1, 1, 1, 100) * view;
-            StringAssert.Contains("visibleDeg=[-50.00,38.66]", NoteEdgeLog.Ranges(shifted));
+            StringAssert.Contains("visibleDeg=[-40.00,38.66]", NoteEdgeLog.Ranges(shifted));
         }
 
         [Test]
@@ -125,7 +125,7 @@ namespace Freeman.Tests
                 string file = Path.Combine(dir, "edge-guide.log");
                 var rows = File.ReadAllLines(file);
                 Assert.AreEqual(2, rows.Length);
-                StringAssert.Contains("event=play source=fixed playerDeg=[-50.00,50.00] fovDeg=100.00 triggerDeg=[-60.00,60.00]", rows[0]);
+                StringAssert.Contains("event=play source=fixed playerDeg=[-40.00,40.00] fovDeg=80.00 triggerDeg=[-50.00,50.00]", rows[0]);
                 StringAssert.Contains("triangleInsetDeg=4.00 circumdiameterDeg=5.00 triangleAlpha=0.60 fadeStart=1.7 fadeComplete=1.5", rows[0]);
                 StringAssert.Contains("eye=Mono", rows[1]);
                 StringAssert.Contains("leftTriangleDeg=-37.99 rightTriangleDeg=37.99", rows[1]);
@@ -146,15 +146,17 @@ namespace Freeman.Tests
             }
         }
 
-        static void CheckTrianglesOnly(Texture2D pixels, Side sides, float left, float right, float level = 1)
+        static void CheckTrianglesOnly(Texture2D pixels, Side sides, float level = 1)
         {
             Color ink = new Color(11f / 255, 79f / 255, 58f / 255);
             if (QualitySettings.activeColorSpace == ColorSpace.Linear) ink = ink.linear;
             Color expectedInk = ink * (.6f * level);
-            float span = right - left;
             // Project the three expected vertices independently of the shader.
             // These cameras have a 90 degree square frustum, even on non-square targets.
             int width = pixels.width, height = pixels.height;
+            // ±40° sits inside each eye's ±45° projection.
+            float span = width * Mathf.Tan(40 * Mathf.Deg2Rad);
+            float left = (width - span) / 2, right = left + span;
             foreach (Side side in new[] { Side.Left, Side.Right })
             {
                 float sign = side == Side.Left ? -1 : 1;
@@ -232,7 +234,7 @@ namespace Freeman.Tests
                 both.Include(NoteState.Pending, .3, Vector3.forward);
                 guide.Draw(both);
                 Read();
-                CheckTrianglesOnly(pixels, Side.Both, 0, size);
+                CheckTrianglesOnly(pixels, Side.Both);
                 Assert.Less(pixels.GetPixel(256, 256).g, .01f);
 
                 // A transparent note near the edge must keep its original color and alpha.
@@ -300,7 +302,7 @@ namespace Freeman.Tests
                     camera.Render();
                     RenderTexture.active = target;
                     pixels.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                    CheckTrianglesOnly(pixels, side, 0, width, side == Side.Both ? .5f : 1);
+                    CheckTrianglesOnly(pixels, side, side == Side.Both ? .5f : 1);
                     yield return null;
                 }
             }

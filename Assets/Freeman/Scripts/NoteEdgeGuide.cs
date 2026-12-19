@@ -9,7 +9,7 @@ namespace Freeman
     internal sealed class NoteEdgeGuide
     {
         // A fixed span for placing the markers, with an extra 10° before they light up.
-        internal const int ViewHalfAngle = 50, TriggerHalfAngle = 60;
+        internal const int ViewHalfAngle = 40, TriggerHalfAngle = ViewHalfAngle + 10;
         static readonly float SinLimit = Mathf.Sin(TriggerHalfAngle * Mathf.Deg2Rad);
         static readonly float CosLimit = Mathf.Cos(TriggerHalfAngle * Mathf.Deg2Rad);
         internal const float AnchorFraction = 1f / 20, TriangleOpacity = .6f;

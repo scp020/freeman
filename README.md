@@ -223,7 +223,7 @@ gradle --no-daemon --console=plain assembleRelease --no-parallel --max-workers=2
 - 箭头提前 2 倍音符渐显时间开始出现，剩余 1 倍至 0.5 倍时最清晰，剩余 0.25 倍时消失。移动与转向共用该节奏。
 - 手动游玩时只显示标定区内的箭头。指引依据谱面生成，无法识别现实障碍物。
 
-第一人称演奏时，游戏以头显正前方为中心，按左右各 **50°** 的固定范围放置提示。音符中心的水平偏角超过 **60°** 时，对应侧显示墨绿色实心等边三角形（`#0B4F3A`）。恰好 60° 时不触发。上下偏移不影响提示，正后方的音符会同时触发两侧。游戏忽略旧版保存的视角，无需手动调试。
+第一人称演奏时，游戏以头显正前方为中心，按左右各 **40°** 的固定范围放置提示。音符中心的水平偏角超过 **50°** 时，对应侧显示墨绿色实心等边三角形（`#0B4F3A`）。恰好 50° 时不触发。上下偏移不影响提示，正后方的音符会同时触发两侧。游戏忽略旧版保存的视角，无需手动调试。
 
 三角形位于画面的垂直中点，左侧尖角朝左，右侧尖角朝右。每只眼从可见游玩画面的边缘向内取水平宽度的 **1/20**，再朝中心偏移 **4°**，作为三角形中心。外接圆直径为 **5°**。三角形之外的画面保持原样。
 
@@ -235,7 +235,7 @@ Tap、Flick 和 Hold 起手都参与。左右两侧独立计算，同侧有多�
 
 在头显的应用数据目录 `Android/data/<包名>/files/edge-guide.log` 可以离线查看。Freeman Dev 的包名是 `com.freeman.rhythmgame.dev`，正式版是 `com.freeman.rhythmgame`。日志使用 UTC 时间，约 1 MiB 后轮换，保留上一份 `edge-guide.log.1`。系统日志可搜索 `[Freeman][EdgeGuide]`。
 
-- 开始第一人称演奏时记录 `event=play source=fixed`。正前方为 0°，左负右正。`playerDeg` 固定为 −50° 到 +50°，`fovDeg` 为 100°，`triggerDeg` 固定为 −60° 到 +60°。`fadeStart` 和 `fadeComplete` 记录开始与结束淡入的提前量倍数，`triangleAlpha` 表示三角形的最大不透明度。
+- 开始第一人称演奏时记录 `event=play source=fixed`。正前方为 0°，左负右正。`playerDeg` 固定为 −40° 到 +40°，`fovDeg` 为 80°，`triggerDeg` 固定为 −50° 到 +50°。`fadeStart` 和 `fadeComplete` 记录开始与结束淡入的提前量倍数，`triangleAlpha` 表示三角形的最大不透明度。
 - `eye` 区分左右眼或单相机。`renderDeg` 是渲染范围，`visibleDeg` 是该眼能渲染的游玩视角。`leftTriangleDeg` 和 `rightTriangleDeg` 标出三角形中心，`triangleInsetDeg` 为向内移动的角度，`circumdiameterDeg` 为外接圆直径。
 - `event=triangle` 只在提示侧变化时记录，`Left`、`Right`、`Both` 和 `None` 分别表示左、右、双侧和无提示。系统日志即时输出，文件分批写入，离开谱面时写入剩余事件。
 
