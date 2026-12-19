@@ -158,8 +158,13 @@ namespace Freeman.Tests
             room.Update(true, false, false, default);
             Assert.AreEqual(SessionState.Playing, game.State);
             Assert.AreEqual("月光  /  7", game.DisplayTitle);
+            var eye = game.head.GetComponent<Camera>();
+            Assert.AreEqual(CameraClearFlags.SolidColor, eye.clearFlags);
             Assert.AreEqual(382, game.Map.Notes.Length);
             Assert.AreEqual(.8, game.NoteApproachSeconds, .00001);
+            game.TogglePause();
+            room.Update(false, true, false, default);
+            Assert.AreEqual(CameraClearFlags.Skybox, eye.clearFlags);
             yield return new ExitPlayMode();
         }
 
@@ -666,6 +671,10 @@ namespace Freeman.Tests
             Assert.True(room.Update(true, false, false, default));
             Assert.True(game.AutoPlaying && !game.ThirdPerson);
             yield return AutoPlayTests.WaitForEnvironment(game);
+            Assert.AreEqual(CameraClearFlags.SolidColor, camera.clearFlags);
+            Assert.Zero(sky.GetFloat("_Opacity"));
+            Assert.That(camera.backgroundColor.a, Is.EqualTo(.65f).Within(.0001f));
+            room.Update(false, true, false, default);
             Check(.65f);
             yield return new ExitPlayMode();
         }

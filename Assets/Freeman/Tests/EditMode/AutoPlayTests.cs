@@ -605,6 +605,47 @@ namespace Freeman.Tests
         }
 
         [UnityTest]
+        public IEnumerator MobileGekkouLimitsTheSetAndRestoresTheCameraAfterReplay()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var eye = new GameObject("Eye").AddComponent<Camera>();
+            var data = eye.GetUniversalAdditionalCameraData();
+            data.renderShadows = true;
+            var distances = new float[32];
+            distances[0] = 72;
+            distances[25] = 50;
+            eye.layerCullDistances = distances;
+            var root = new GameObject("GekkouPerformance");
+            var view = new PerformanceView();
+            view.Prepare(root.transform, true);
+            Assert.IsNotNull(Resources.Load<Shader>("Freeman/GekkouWater"));
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.True(view.Show(eye, data));
+                Assert.False(view.UsePostProcessing);
+                Assert.False(data.renderShadows);
+                Assert.AreEqual(24, eye.layerCullDistances[25]);
+                Assert.AreEqual(32, eye.layerCullDistances[24]);
+                CollectionAssert.AreEqual(distances, view.GameplayCamera.layerCullDistances);
+                view.Hide(eye, data);
+                Assert.True(data.renderShadows);
+                CollectionAssert.AreEqual(distances, eye.layerCullDistances);
+                Assert.IsEmpty(data.cameraStack);
+            }
+            view.Release();
+            root.name = "OtherPerformance";
+            view.Prepare(root.transform, true);
+            Assert.True(view.Show(eye, data));
+            Assert.True(view.UsePostProcessing);
+            Assert.True(data.renderShadows);
+            CollectionAssert.AreEqual(distances, eye.layerCullDistances);
+            view.Hide(eye, data);
+            view.Release();
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator FollowFromThePosterThenReturnToTheSameLobby()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -657,6 +698,7 @@ namespace Freeman.Tests
             initial = head.position;
             Toggle(room);
             Assert.IsFalse(room.OpenWorkshop());
+            var lobbyClear = head.GetComponent<Camera>().clearFlags;
             Assert.IsFalse(guide.gameObject.activeSelf);
             var menu = poster.Find("Auto Play");
             foreach (var label in menu.GetComponentsInChildren<Text>(true))
@@ -675,6 +717,7 @@ namespace Freeman.Tests
             var originalSky = RenderSettings.skybox;
             var eye = head.GetComponent<Camera>();
             var originalClear = eye.clearFlags;
+            Assert.AreEqual(CameraClearFlags.SolidColor, originalClear, "Skip the lobby sky during countdown.");
             var originalMask = eye.cullingMask;
             var data = eye.GetUniversalAdditionalCameraData();
             var originalPost = data.renderPostProcessing;
@@ -706,6 +749,7 @@ namespace Freeman.Tests
             Assert.IsTrue(performance.gameObject.activeInHierarchy);
             Assert.That(Vector3.Distance(field.InverseTransformPoint(performance.position), game.Map.TrailPosition(0, game.Stride)), Is.LessThan(.0001f));
             Assert.IsFalse(sky.enabled);
+            Assert.AreEqual(CameraClearFlags.Skybox, eye.clearFlags, "Keep the performance sky.");
             var foreground = data.cameraStack.Single();
             Assert.AreSame(eye.transform, foreground.transform.parent);
             Assert.IsTrue(data.renderPostProcessing);
@@ -789,6 +833,8 @@ namespace Freeman.Tests
             Assert.IsTrue(sky.enabled);
             Assert.AreEqual(originalSky, RenderSettings.skybox);
             Assert.AreEqual(originalClear, eye.clearFlags);
+            room.AdvanceBackground(0);
+            Assert.AreEqual(lobbyClear, eye.clearFlags, "Restore the lobby sky over results.");
             Assert.IsEmpty(data.cameraStack);
             Assert.AreEqual(originalMask, eye.cullingMask);
             Assert.AreEqual(originalPost, data.renderPostProcessing);

@@ -230,6 +230,9 @@ namespace Freeman
         readonly Camera eyeCamera;
         readonly SunsetSky sky;
         bool sunset = PlayerPrefs.GetInt(SunsetPreference, 1) != 0;
+        bool sunsetSuppressed;
+        bool SuppressSunset => playingSong?.Id == "Gekkou" &&
+            (game.State == SessionState.Playing || game.State == SessionState.Paused);
         readonly Color originalClear;
         int realityWeight = Mathf.Clamp(Mathf.RoundToInt(PlayerPrefs.GetInt(RealityWeightPreference,
             PlayerPrefs.GetInt(RealityBackgroundPreference, 0) == 0 ? 0 : 100) / (float)WeightStep) * WeightStep, 0, 100);
@@ -385,7 +388,8 @@ namespace Freeman
         {
             float target = Calibrating ? 1 : 0;
             // The OpenXR session may still be starting on the first menu frame.
-            if (applicationPaused || (calibrationFade == target && realityBackgroundAvailable)) return;
+            if (applicationPaused || (calibrationFade == target && realityBackgroundAvailable &&
+                sunsetSuppressed == SuppressSunset)) return;
             calibrationFade = Mathf.MoveTowards(calibrationFade, target, elapsed / CalibrationFadeSeconds);
             ApplyBackground();
         }
@@ -402,7 +406,10 @@ namespace Freeman
             if (!available) opacity = 1;
             var clear = new Color(0, 0, 0, opacity);
             if (eyeCamera && eyeCamera.backgroundColor != clear) eyeCamera.backgroundColor = clear;
-            sky?.SetOpacity(sunset && available ? opacity : 0);
+            // Both Gekkou charts skip the lobby cubemap. The animated stage
+            // on 13+ owns its own sky from the first beat until the outro.
+            sunsetSuppressed = SuppressSunset;
+            sky?.SetOpacity(sunset && available && !sunsetSuppressed ? opacity : 0);
             if (atHome) grid.SetBackground(sunset && available, 1 - opacity);
             if (realityBackgroundAvailable != available) settingsDirty = true;
             realityBackgroundAvailable = available;
@@ -1199,6 +1206,7 @@ namespace Freeman
                 song.Poster.gameObject.SetActive(selectedChapter != null && song.Chapter == selectedChapter.Id);
             }
             playingSong = null;
+            if (sunsetSuppressed) ApplyBackground();
         }
 
         void UpdatePreview(Song song, double dspTime)

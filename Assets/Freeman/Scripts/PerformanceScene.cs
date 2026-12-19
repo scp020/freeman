@@ -117,7 +117,7 @@ namespace Freeman
             foreach (var camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
             foreach (var listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
             foreach (var target in root.GetComponentsInChildren<IPerformanceCamera>(true)) target.UseCamera(eye);
-            view.Prepare(root);
+            view.Prepare(root, Application.isMobilePlatform);
             systems = root.GetComponentsInChildren<ParticleSystem>(true);
             petals = root.GetComponentsInChildren<IWhitePetals>(true);
             performance = new ChartPerformance(root.gameObject, animator, clips[0]);
@@ -140,8 +140,8 @@ namespace Freeman
             if (eye.TryGetComponent(out cameraData))
             {
                 post = cameraData.renderPostProcessing;
-                cameraData.renderPostProcessing = view.Show(eye, cameraData);
-                eye.allowHDR = true;
+                cameraData.renderPostProcessing = view.Show(eye, cameraData) && view.UsePostProcessing;
+                eye.allowHDR = cameraData.renderPostProcessing;
             }
             foreach (var obj in game.gameObject.scene.GetRootGameObjects())
             {
@@ -199,6 +199,7 @@ namespace Freeman
 
         void Unload()
         {
+            view.Release();
             if (scene.IsValid() && scene.isLoaded && SceneManager.sceneCount > 1)
                 SceneManager.UnloadSceneAsync(scene);
         }

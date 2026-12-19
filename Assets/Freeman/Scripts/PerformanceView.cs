@@ -13,9 +13,14 @@ namespace Freeman
         Camera foreground;
         internal Camera GameplayCamera => foreground;
         int originalMask;
+        bool mobileGekkou, originalShadows;
+        internal bool UsePostProcessing => !mobileGekkou;
+        float[] originalDistances;
+        Material openSea;
 
-        internal void Prepare(Transform root)
+        internal void Prepare(Transform root, bool mobile)
         {
+            mobileGekkou = mobile && root.name == "GekkouPerformance";
             foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
             {
                 if (renderer.gameObject.layer != RomeOutline || SkipDetailOutline(renderer))
@@ -38,8 +43,24 @@ namespace Freeman
                    meshName.EndsWith("_LOD3", System.StringComparison.Ordinal);
         }
 
-        static void PrepareOpenWater(Renderer surface)
+        void PrepareOpenWater(Renderer surface)
         {
+            if (mobileGekkou)
+            {
+                if (!openSea)
+                {
+                    var shader = Resources.Load<Shader>("Freeman/GekkouWater");
+                    if (shader && shader.isSupported)
+                    {
+                        var source = surface.sharedMaterial;
+                        openSea = new Material(shader) { name = "Gekkou Open Water" };
+                        openSea.SetTexture("_Water_Normal", source.GetTexture("_Water_Normal"));
+                        openSea.SetTexture("_Wave_Ripple_Normal", source.GetTexture("_Wave_Ripple_Normal"));
+                    }
+                }
+                if (openSea) surface.sharedMaterial = openSea;
+            }
+
             // No bottom or coastline in the open sea. Retain the depth tint
             // and the animated swell, normals, foam and highlights.
             var properties = new MaterialPropertyBlock();
@@ -55,6 +76,12 @@ namespace Freeman
             // color/depth copy requests without changing the imported prefab.
             if (surface.GetComponent("WaterSurfaceCameraInputs") is Behaviour inputs)
                 inputs.enabled = false;
+        }
+
+        internal void Release()
+        {
+            if (openSea) Object.Destroy(openSea);
+            openSea = null;
         }
 
         internal bool Show(Camera eye, UniversalAdditionalCameraData data)
@@ -79,6 +106,17 @@ namespace Freeman
             overlay.volumeLayerMask = 0;
 
             eye.cullingMask = Background;
+            if (mobileGekkou)
+            {
+                originalShadows = data.renderShadows;
+                data.renderShadows = false;
+                originalDistances = eye.layerCullDistances;
+                var distances = (float[])originalDistances.Clone();
+                // Restrict the set only. The foreground camera keeps the original frustum.
+                distances[Scenery] = 24;
+                distances[RomeOutline] = 32;
+                eye.layerCullDistances = distances;
+            }
             data.cameraStack.Add(foreground);
             child.SetActive(true);
             return true;
@@ -87,6 +125,11 @@ namespace Freeman
         internal void Hide(Camera eye, UniversalAdditionalCameraData data)
         {
             if (!foreground) return;
+            if (mobileGekkou)
+            {
+                if (eye) eye.layerCullDistances = originalDistances;
+                if (data) data.renderShadows = originalShadows;
+            }
             if (eye) eye.cullingMask = originalMask;
             if (data) data.cameraStack?.Remove(foreground);
             foreground.enabled = false;
