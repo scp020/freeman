@@ -23,16 +23,12 @@ namespace Freeman
         public bool useIceNotes = true;
         [Tooltip("Show simultaneous Pure ice note heads in gold. Set before loading a chart.")]
         public bool goldChords = true;
-        [Tooltip("Show the x -> x + k·v Tap prediction segment in the playfield.")]
-        public bool showTapPredictionRay;
         [Header("Hit feedback")]
         public AudioClip tapHitSound, flickHitSound;
         [Range(0, 1)] public float hitSoundVolume = .22f;
         public Material hitParticleMaterial;
         public RhythmHitFeedback.Settings hitFeedbackSettings = new RhythmHitFeedback.Settings();
         [Range(.4f, 1.2f)] public float reach = .7f;
-        [Tooltip("Forward prediction horizon used for Tap hit detection, in seconds.")]
-        [Min(0)] public float tapPredictionSeconds = RhythmJudge.DefaultTapPredictionSeconds;
         [Min(1)] public float countdownSeconds = 2;
         public bool previewRoom;
 
@@ -222,8 +218,8 @@ namespace Freeman
         void ResetJudge()
         {
             if (Judge != null) Judge.Judged -= OnJudged;
-            Judge = new RhythmJudge(Map, reach, Stride, RhythmRoom.TapPredictionSeconds(tapPredictionSeconds),
-                RhythmRoom.FlickHitRadius, RhythmRoom.FlickDirectionToleranceDegrees, RhythmRoom.HoldJudgementRadius, NoteApproachSeconds);
+            // The chart sets the Hold hit horizon. Player-selected lead time only changes presentation.
+            Judge = new RhythmJudge(Map, reach, Stride);
             Judge.Judged += OnJudged;
             stage?.ResetAnimations();
             HitFeedback?.ResetSession();

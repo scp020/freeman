@@ -11,6 +11,7 @@ namespace Freeman.Tests
 {
     public class AutoPlayTests
     {
+        [TestCase("Gekkou", "constraint")]
         [TestCase("Gekkou", "freedom")]
         [TestCase("UmiyuriKaiteitan", "constraint")]
         [TestCase("UmiyuriKaiteitan", "freedom")]
@@ -56,15 +57,8 @@ namespace Freeman.Tests
             Tick(true);
             head.position += Vector3.right * 12;
             Tick(true);
-            var invitation = RhythmTutorial.InvitationPreference;
-            int previous = PlayerPrefs.GetInt(invitation, -1);
-            PlayerPrefs.SetInt(invitation, 1);
-            try { Tick(true); RhythmRoomTests.ConfirmView(room); room.AdvanceBackground(RhythmRoom.CalibrationFadeSeconds); }
-            finally
-            {
-                if (previous < 0) PlayerPrefs.DeleteKey(invitation);
-                else PlayerPrefs.SetInt(invitation, previous);
-            }
+            RhythmRoomTests.ConfirmAreaSkippingTutorial(room);
+            room.AdvanceBackground(RhythmRoom.CalibrationFadeSeconds);
             Assert.IsTrue(room.InLobby);
             var root = game.transform.Find("Freeman Room (Runtime)");
             ChapterTests.Enter(game, room);

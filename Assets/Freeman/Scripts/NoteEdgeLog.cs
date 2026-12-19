@@ -27,7 +27,7 @@ namespace Freeman
         static float Bearing(Matrix4x4 clip, float x) =>
             Mathf.Atan2(x * clip.m32 - clip.m02, clip.m00 - x * clip.m30) * Mathf.Rad2Deg;
 
-        internal static string Ranges(Matrix4x4 clip, int halfAngle)
+        internal static string Ranges(Matrix4x4 clip)
         {
             float Project(float x, float side)
             {
@@ -35,9 +35,9 @@ namespace Freeman
                 return w > .0001f ? Mathf.Clamp((clip.m00 * x + clip.m02) / w, -1, 1) : side;
             }
             float Degrees(float x) => Bearing(clip, x);
-            float slope = Mathf.Tan(halfAngle * Mathf.Deg2Rad);
-            float left = halfAngle > 0 ? Project(-slope, -1) : -1;
-            float right = halfAngle > 0 ? Project(slope, 1) : 1;
+            float slope = Mathf.Tan(NoteEdgeGuide.ViewHalfAngle * Mathf.Deg2Rad);
+            float left = Project(-slope, -1);
+            float right = Project(slope, 1);
             float offset = (right - left) * NoteEdgeGuide.AnchorFraction;
             float leftCenter = Degrees(left + offset) + NoteEdgeGuide.TriangleInsetDegrees;
             float rightCenter = Degrees(right - offset) - NoteEdgeGuide.TriangleInsetDegrees;
@@ -45,8 +45,11 @@ namespace Freeman
                 FormattableString.Invariant($" leftTriangleDeg={leftCenter:F2} rightTriangleDeg={rightCenter:F2}");
         }
 
-        internal void View(Camera camera, int halfAngle, bool calibration)
+        internal void Begin(Camera camera)
         {
+            if (started) return;
+            started = true;
+            const int halfAngle = NoteEdgeGuide.ViewHalfAngle, limit = NoteEdgeGuide.TriggerHalfAngle;
             bool stereo = camera && camera.stereoEnabled;
             var head = camera ? Matrix4x4.Rotate(camera.transform.rotation) : Matrix4x4.identity;
             Matrix4x4 Clip(Camera.StereoscopicEye eye) => stereo
@@ -54,27 +57,13 @@ namespace Freeman
                 : camera.projectionMatrix * camera.worldToCameraMatrix * head;
             var left = camera ? Clip(Camera.StereoscopicEye.Left) : default;
             var right = stereo ? Clip(Camera.StereoscopicEye.Right) : left;
-            float min = halfAngle > 0 ? -halfAngle : Mathf.Min(Bearing(left, -1), Bearing(right, -1));
-            float max = halfAngle > 0 ? halfAngle : Mathf.Max(Bearing(left, 1), Bearing(right, 1));
-            string source = halfAngle > 0 ? "calibrated" : "projection";
-            int limit = NoteEdgeGuide.TriggerHalfAngle(halfAngle);
-            string action = calibration ? $"calibration disappearedDeg={limit}" : "play";
-            string trigger = limit > 0
-                ? FormattableString.Invariant($" triggerDeg=[{-limit:F2},{limit:F2}]")
-                : " triggerDeg=projection";
-            Write(FormattableString.Invariant($"event={action} source={source} playerDeg=[{min:F2},{max:F2}] fovDeg={max - min:F2}") + trigger +
+            Write(FormattableString.Invariant($"event=play source=fixed playerDeg=[{-halfAngle:F2},{halfAngle:F2}] fovDeg={2 * halfAngle:F2}") +
+                FormattableString.Invariant($" triggerDeg=[{-limit:F2},{limit:F2}]") +
                 FormattableString.Invariant($" triangleInsetDeg={NoteEdgeGuide.TriangleInsetDegrees:F2} circumdiameterDeg={NoteEdgeGuide.CircumdiameterDegrees:F2} triangleAlpha={NoteEdgeGuide.TriangleOpacity:F2}") +
                 FormattableString.Invariant($" fadeStart={NoteEdgeGuide.FadeStart:F1} fadeComplete={NoteEdgeGuide.FadeComplete:F1}"));
-            if (camera) Write($"eye={(stereo ? "Left" : "Mono")} {Ranges(left, halfAngle)}");
-            if (stereo) Write("eye=Right " + Ranges(right, halfAngle));
+            if (camera) Write($"eye={(stereo ? "Left" : "Mono")} {Ranges(left)}");
+            if (stereo) Write("eye=Right " + Ranges(right));
             Flush();
-        }
-
-        internal void Begin(Camera camera, int halfAngle)
-        {
-            if (started) return;
-            started = true;
-            View(camera, halfAngle, false);
         }
 
         internal void Marker(Side side)

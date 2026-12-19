@@ -137,12 +137,11 @@ namespace Freeman
         readonly HeadCandidate?[] candidates;
         readonly HoldContact[] contacts;
         readonly HoldPath[] paths;
-        readonly double approachSeconds;
+        internal readonly double HoldLeadSeconds;
         HandSample previousLeft, previousRight;
         internal HoldPath Path(int index) => paths[index];
         internal double HoldFrontier(int index) => paths[index].Flicks?.RibbonStart ?? candidates[index]?.Contact.Frontier ??
             (States[index] == NoteState.Holding ? contacts[index].Frontier : paths[index].Start);
-        internal double VisibleEnd(int index, double seconds) => Math.Min(paths[index].End, seconds + approachSeconds);
         public bool LastContactWasRight(int index) => contacts[index].RightHand;
         double previousTime = double.NegativeInfinity;
 
@@ -162,7 +161,7 @@ namespace Freeman
             candidates = new HeadCandidate?[States.Length];
             contacts = new HoldContact[States.Length];
             paths = new HoldPath[States.Length];
-            this.approachSeconds = approachSeconds ?? map.ApproachSeconds;
+            HoldLeadSeconds = approachSeconds ?? map.ApproachSeconds;
             for (int index = 0; index < paths.Length; index++)
                 if (map.Notes[index].Hold.Length > 1) paths[index] = new HoldPath(map, map.Notes[index], reach, Stride, FlickHitRadius);
         }
@@ -204,7 +203,7 @@ namespace Freeman
                     // The last group can score before the hand reaches its end.
                     // Finish drawing that stroke without scoring or vibrating twice.
                     double previous = contacts[i].LastSampleSeconds;
-                    tail.Touch(previousLeft, left, previousRight, right, previous, seconds, approachSeconds);
+                    tail.Touch(previousLeft, left, previousRight, right, previous, seconds, HoldLeadSeconds);
                     contacts[i].LastSampleSeconds = seconds;
                 }
                 else if (note.Hold.Length > 1 && candidates[i] is HeadCandidate candidate && !candidate.HoldEnd.HasValue)
@@ -250,7 +249,7 @@ namespace Freeman
                 // cannot win it back or trigger a second head impulse.
                 contacts[index].LastSampleSeconds = seconds;
                 HitHead(index, false, seconds, rightHand);
-                chain.Start(hand, seconds, approachSeconds, rightHand);
+                chain.Start(hand, seconds, HoldLeadSeconds, rightHand);
                 if (chain.Complete) EndHold(index, Judgement.HoldComplete, seconds);
                 return;
             }
@@ -404,7 +403,7 @@ namespace Freeman
             bool continuous = seconds - previous < .1;
             if (path.Flicks is HoldFlicks chain)
             {
-                contact.RightHand = chain.Touch(previousLeft, left, previousRight, right, previous, seconds, approachSeconds)
+                contact.RightHand = chain.Touch(previousLeft, left, previousRight, right, previous, seconds, HoldLeadSeconds)
                     ?? contact.RightHand;
                 if (chain.Complete) return Judgement.HoldComplete;
             }

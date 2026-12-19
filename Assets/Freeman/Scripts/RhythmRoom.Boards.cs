@@ -69,8 +69,8 @@ namespace Freeman
             readonly RectTransform[][] rowParts = new RectTransform[Rows.Length][];
             static readonly int SpeedRow = System.Array.IndexOf(Rows, Setting.Speed);
             bool compact;
-            const float Pitch = 44;
-            const float Top = 264;
+            const float Pitch = 72;
+            const float Top = 252;
             public SettingsCard(RectTransform canvas, Font font) : base(canvas, font, "演奏设置", "")
             {
                 timings = Label("Timing", "", -120, 319, 470, 20, Muted);
@@ -79,7 +79,7 @@ namespace Freeman
                 {
                     int first = root.childCount;
                     float y = Top - i * Pitch;
-                    bands[i] = Tile("Row " + i, 0, y, 740, 42, Surface);
+                    bands[i] = Tile("Row " + i, 0, y, 740, 64, Surface);
                     labels[i] = Label("Setting " + i, "", -348, y, 290, 25, Ink);
                     values[i] = Label("Value " + i, "", 38, y, 245, 25, Mint, true);
                     if (Rows[i] == Setting.Brightness)
@@ -94,7 +94,7 @@ namespace Freeman
                     for (int side = 0; side < 2; side++)
                     {
                         int x = side == 0 ? -10 : 330;
-                        buttons[i,side] = Tile((side == 0 ? "Decrease " : "Increase ") + i, x, y, 74, 40, Dark);
+                        buttons[i,side] = Tile((side == 0 ? "Decrease " : "Increase ") + i, x, y, 74, 56, Dark);
                         var arrow = Tile("Chevron", x, y, 25, 25, Ink);
                         arrow.sprite = icons[side == 0 ? WorkshopIcon.Previous : WorkshopIcon.Next];
                         arrow.type = Image.Type.Simple;

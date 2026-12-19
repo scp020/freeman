@@ -34,7 +34,7 @@ namespace Freeman
         readonly RectTransform feedback;
         double feedbackAt = double.NegativeInfinity;
         Color hitColor;
-        float prediction, noteRadius;
+        float noteRadius;
         readonly PreviewTap[] taps;
         readonly double authoredSeconds;
         double revealedAt;
@@ -142,7 +142,6 @@ namespace Freeman
         public void Configure(float reach, float radius, float height, double approachSeconds)
         {
             noteRadius = radius;
-            prediction = RhythmRoom.TapPredictionSeconds(game.tapPredictionSeconds);
             lead = approachSeconds;
             sphere.localPosition = Vector3.up * height;
             sphere.localScale = Vector3.one * reach;
@@ -256,8 +255,8 @@ namespace Freeman
             if (Math.Abs(offset) <= RhythmJudge.HitWindow + epsilon &&
                 (!tap.BestOffset.HasValue || Math.Abs(offset) < Math.Abs(tap.BestOffset.Value)))
             {
-                bool l = RhythmJudge.TryTap(left, target.position, prediction, out float dl);
-                bool r = RhythmJudge.TryTap(right, target.position, prediction, out float dr);
+                bool l = RhythmJudge.TryTap(left, target.position, RhythmJudge.DefaultTapPredictionSeconds, out float dl);
+                bool r = RhythmJudge.TryTap(right, target.position, RhythmJudge.DefaultTapPredictionSeconds, out float dr);
                 if (l || r)
                 {
                     tap.BestOffset = offset;

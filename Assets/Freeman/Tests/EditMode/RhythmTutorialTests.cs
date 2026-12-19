@@ -140,7 +140,6 @@ namespace Freeman.Tests
                 Tick(true);
                 head.position += Vector3.right * 2;
                 Tick(true); Tick(true);
-                RhythmRoomTests.ConfirmView(room);
                 Assert.False(game.TutorialPlaying);
                 Assert.True(Tick(true));
                 Assert.True(game.TutorialPlaying);
@@ -187,7 +186,6 @@ namespace Freeman.Tests
                     head.position += Vector3.right * 2;
                     Tick(true);
                     Tick(true);
-                    RhythmRoomTests.ConfirmView(room);
                 }
                 head.position = Vector3.up * 1.65f;
                 Tick(); Tick(true);

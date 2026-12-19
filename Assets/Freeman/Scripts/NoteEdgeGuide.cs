@@ -8,47 +8,29 @@ namespace Freeman
     // an active note renderer: the cue starts before the note itself appears.
     internal sealed class NoteEdgeGuide
     {
-        internal const string AnglePreference = "Freeman.Room.ViewHalfAngleDegrees";
+        // A fixed span for placing the markers, with an extra 10° before they light up.
+        internal const int ViewHalfAngle = 50, TriggerHalfAngle = 60;
+        static readonly float SinLimit = Mathf.Sin(TriggerHalfAngle * Mathf.Deg2Rad);
+        static readonly float CosLimit = Mathf.Cos(TriggerHalfAngle * Mathf.Deg2Rad);
         internal const float AnchorFraction = 1f / 20, TriangleOpacity = .6f;
         internal const float CircumdiameterDegrees = 5, TriangleInsetDegrees = 4;
         internal const double FadeStart = 1.7, FadeComplete = 1.5;
-        internal const int StepDegrees = 5, SafetyMargin = 10, MaxDegrees = 90;
-        internal static int SavedHalfAngle
-        {
-            get
-            {
-                int angle = PlayerPrefs.GetInt(AnglePreference, 0);
-                return angle > 0 && angle <= MaxDegrees - SafetyMargin ? angle : 0;
-            }
-        }
-
-        // Keep the saved, narrower view for marker placement. The turn cue
-        // triggers at the red line the player confirmed during calibration.
-        internal static int TriggerHalfAngle(int savedHalfAngle) =>
-            savedHalfAngle > 0 ? Mathf.Min(savedHalfAngle + SafetyMargin, MaxDegrees) : 0;
-
         [System.Flags]
         internal enum Side { None = 0, Left = 1, Right = 2, Both = Left | Right }
 
         internal struct Frame
         {
             readonly double start, full;
-            readonly float sinLimit, cosLimit;
-            readonly Matrix4x4 view, leftClip, rightClip;
+            readonly Matrix4x4 view;
             internal float Left { get; private set; }
             internal float Right { get; private set; }
             internal Side Sides => (Left > 0 ? Side.Left : Side.None) | (Right > 0 ? Side.Right : Side.None);
 
-            internal Frame(double noteLead, Matrix4x4 view, Matrix4x4 leftClip, Matrix4x4 rightClip, int halfAngle = 0)
+            internal Frame(double noteLead, Matrix4x4 view)
             {
                 start = FadeStart * noteLead;
                 full = FadeComplete * noteLead;
-                float limit = TriggerHalfAngle(halfAngle) * Mathf.Deg2Rad;
-                sinLimit = Mathf.Sin(limit);
-                cosLimit = Mathf.Max(0, Mathf.Cos(limit));
                 this.view = view;
-                this.leftClip = leftClip;
-                this.rightClip = rightClip;
                 Left = Right = 0;
             }
 
@@ -70,34 +52,15 @@ namespace Freeman
             {
                 Vector3 headSpace = view.MultiplyPoint3x4(target);
                 float lateral = Mathf.Abs(headSpace.x);
-                if (sinLimit > 0)
-                {
-                    // Signed distance to the nearer horizontal boundary. This also
-                    // handles a 90° disappearance angle without tan(90°).
-                    if (lateral * cosLimit + headSpace.z * sinLimit <= .000001f) return Side.None;
-                }
-
-                // Projecting a point behind the viewer would mirror the turn.
-                if (headSpace.z >= 0)
-                {
-                    if (lateral < .00001f) return headSpace.z == 0 ? Side.None : Side.Both;
-                    return headSpace.x < 0 ? Side.Left : Side.Right;
-                }
-                if (sinLimit > 0) return headSpace.x < 0 ? Side.Left : Side.Right;
-
-                // A note inside either eye's horizontal frustum needs no turn.
-                // Looking above or below a note alone must not request a turn.
-                var p = new Vector4(target.x, target.y, target.z, 1);
-                Vector4 a = leftClip * p, b = rightClip * p;
-                if (a.x < -a.w && b.x < -b.w) return Side.Left;
-                if (a.x >  a.w && b.x >  b.w) return Side.Right;
-                return Side.None;
+                // Unity camera space looks down -Z. Keep the boundary itself inside.
+                if (lateral * CosLimit + headSpace.z * SinLimit <= .000001f) return Side.None;
+                if (headSpace.z > 0 && lateral < .00001f) return Side.Both;
+                return headSpace.x < 0 ? Side.Left : Side.Right;
             }
         }
 
         readonly Camera camera;
         readonly Material material;
-        readonly int halfAngle;
         readonly Mesh quads;
         readonly MeshRenderer overlay;
         readonly NoteEdgeLog log = new NoteEdgeLog();
@@ -107,10 +70,9 @@ namespace Freeman
         static readonly int LeftRayId = Shader.PropertyToID("_LeftRay");
         static readonly int RightRayId = Shader.PropertyToID("_RightRay");
 
-        internal NoteEdgeGuide(Camera camera, int halfAngle = 0)
+        internal NoteEdgeGuide(Camera camera)
         {
             this.camera = camera;
-            this.halfAngle = halfAngle;
             material = new Material(Resources.Load<Shader>("Freeman/NoteEdgeGuide"));
             float radius = Mathf.Tan(.5f * CircumdiameterDegrees * Mathf.Deg2Rad);
             material.SetFloat("_AnchorFraction", AnchorFraction);
@@ -148,8 +110,7 @@ namespace Freeman
             RenderPipelineManager.beginCameraRendering += BeforeCamera;
         }
 
-        // Keep the one-frame, one-camera lifetime even if gameplay pauses or
-        // calibration ends without submitting another draw.
+        // A paused game can skip Draw, so never leave a stale marker visible.
         void BeforeCamera(ScriptableRenderContext context, Camera current)
         {
             if (!overlay) return;
@@ -159,43 +120,21 @@ namespace Freeman
 
         internal Frame BeginFrame(Transform stage, double noteLead)
         {
-            log.Begin(camera, halfAngle);
-            Matrix4x4 world = stage.localToWorldMatrix;
-            Matrix4x4 view = camera.worldToCameraMatrix * world;
-            if (halfAngle > 0) return new Frame(noteLead, view, default, default, halfAngle);
-            if (!camera.stereoEnabled)
-            {
-                Matrix4x4 clip = camera.projectionMatrix * view;
-                return new Frame(noteLead, view, clip, clip);
-            }
-            Matrix4x4 Clip(Camera.StereoscopicEye eye) =>
-                camera.GetStereoProjectionMatrix(eye) * camera.GetStereoViewMatrix(eye) * world;
-            return new Frame(noteLead, view, Clip(Camera.StereoscopicEye.Left), Clip(Camera.StereoscopicEye.Right));
+            log.Begin(camera);
+            return new Frame(noteLead, camera.worldToCameraMatrix * stage.localToWorldMatrix);
         }
 
         internal void Draw(in Frame frame)
         {
             log.Marker(frame.Sides);
-            Draw(frame.Left, frame.Right, halfAngle, false);
-        }
-
-        internal void DrawCalibration(int angle) => Draw(1, 1, angle, true);
-
-        void Draw(float leftAmount, float rightAmount, int angle, bool calibrating)
-        {
-            bool visible = leftAmount > 0 || rightAmount > 0;
-            drawFrame = visible ? Time.frameCount : -1;
-            if (!visible) return;
-            material.SetVector(SidesId, new Vector4(leftAmount, rightAmount,
-                calibrating ? 1 : 0, calibrating || angle > 0 ? 1 : 0));
-            if (calibrating || angle > 0)
-            {
-                // Project directions at infinity so the same bearing is used in both eyes.
-                Vector3 forward = camera.transform.forward * Mathf.Cos(angle * Mathf.Deg2Rad);
-                Vector3 right = camera.transform.right * Mathf.Sin(angle * Mathf.Deg2Rad);
-                material.SetVector(LeftRayId, forward - right);
-                material.SetVector(RightRayId, forward + right);
-            }
+            drawFrame = frame.Sides != Side.None ? Time.frameCount : -1;
+            if (frame.Sides == Side.None) return;
+            material.SetVector(SidesId, new Vector4(frame.Left, frame.Right, 0, 0));
+            // Project directions at infinity so the same bearing is used in both eyes.
+            Vector3 forward = camera.transform.forward * Mathf.Cos(ViewHalfAngle * Mathf.Deg2Rad);
+            Vector3 right = camera.transform.right * Mathf.Sin(ViewHalfAngle * Mathf.Deg2Rad);
+            material.SetVector(LeftRayId, forward - right);
+            material.SetVector(RightRayId, forward + right);
         }
 
         internal void Dispose()

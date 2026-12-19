@@ -69,15 +69,7 @@ namespace Freeman.Tests
             Confirm();
             head.position += head.right * (width ?? size);
             Confirm();
-            var invitation = RhythmTutorial.InvitationPreference;
-            int previous = PlayerPrefs.GetInt(invitation, -1);
-            PlayerPrefs.SetInt(invitation, 1);
-            try { Confirm(); RhythmRoomTests.ConfirmView(room); }
-            finally
-            {
-                if (previous < 0) PlayerPrefs.DeleteKey(invitation);
-                else PlayerPrefs.SetInt(invitation, previous);
-            }
+            RhythmRoomTests.ConfirmAreaSkippingTutorial(room);
             RhythmRoomTests.SettleBackground(room);
             Assert.True(room.InLobby);
             return room;
@@ -238,7 +230,7 @@ namespace Freeman.Tests
                         list.Find("Cover " + i).GetComponent<RawImage>().texture);
                 }
                 CollectionAssert.AreEquivalent(chapter == "正式谱"
-                    ? new[] { "FREEDOM 13+", "CONSTRAINT 6", "FREEDOM 13", "LIBERITY 14", "入门 4" }
+                    ? new[] { "CONSTRAINT 7", "FREEDOM 13+", "CONSTRAINT 6", "FREEDOM 13", "LIBERITY 14", "入门 4" }
                     : new[] { "VER4", "FREEDOM" },
                     list.GetComponentsInChildren<Text>().Where(t => t.name.StartsWith("Level ")).Select(t => t.text));
                 head.position = at + card.right * .45f;

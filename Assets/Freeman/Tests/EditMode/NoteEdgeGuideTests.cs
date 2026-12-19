@@ -10,12 +10,7 @@ namespace Freeman.Tests
 {
     public class NoteEdgeGuideTests
     {
-        // Unity view space looks down -Z. A 90-degree square camera sees |X| <= depth.
-        static NoteEdgeGuide.Frame View(double lead = .6)
-        {
-            var projection = Matrix4x4.Perspective(90, 1, .01f, 100);
-            return new NoteEdgeGuide.Frame(lead, Matrix4x4.identity, projection, projection);
-        }
+        static NoteEdgeGuide.Frame View(double lead = .6) => new NoteEdgeGuide.Frame(lead, Matrix4x4.identity);
 
         [TestCase(.6, 1.03, 0)]
         [TestCase(.6, 1.02, 0)]
@@ -83,94 +78,38 @@ namespace Freeman.Tests
             Assert.AreEqual((Side)expected, frame.Sides);
         }
 
-        [Test]
-        public void EitherEyeSeeingTheNoteIsEnough()
-        {
-            var left = Matrix4x4.Frustum(-1.2f, .8f, -1, 1, 1, 100);
-            var right = Matrix4x4.Frustum(-.8f, 1.2f, -1, 1, 1, 100);
-            var frame = new NoteEdgeGuide.Frame(.6, Matrix4x4.identity, left, right);
-            frame.Include(NoteState.Pending, .4, new Vector3(2.2f, 0, -2));
-            frame.Include(NoteState.Pending, .4, new Vector3(-2.2f, 0, -2));
-            Assert.AreEqual(Side.None, frame.Sides);
-            frame.Include(NoteState.Pending, .4, new Vector3(2.5f, 0, -2));
-            Assert.AreEqual(Side.Right, frame.Sides);
-            frame.Include(NoteState.Pending, .4, new Vector3(-2.5f, 0, -2));
-            Assert.AreEqual(Side.Both, frame.Sides);
-        }
-
-        [TestCase(-1, (int)Side.Left)]
-        [TestCase(1, (int)Side.Right)]
-        public void CueStartsOnlyBeyondTheHeadsetOuterEdge(int direction, int expected)
-        {
-            // At 1 m depth the center camera sees 1 m to each side. With 64 mm
-            // between the two cameras the headset still renders out to 1.032 m.
-            var projection = Matrix4x4.Frustum(-1, 1, -1, 1, 1, 100);
-            var left = projection * Matrix4x4.Translate(Vector3.right * .032f);
-            var right = projection * Matrix4x4.Translate(Vector3.left * .032f);
-            var frame = new NoteEdgeGuide.Frame(.6, Matrix4x4.identity, left, right);
-            frame.Include(NoteState.Pending, .3, new Vector3(direction * 1.031f, 0, -1));
-            Assert.AreEqual(Side.None, frame.Sides);
-            frame.Include(NoteState.Pending, .3, new Vector3(direction * 1.033f, 0, -1));
-            Assert.AreEqual((Side)expected, frame.Sides);
-        }
-
-        [TestCase(-1, (int)Side.Left)] [TestCase(1, (int)Side.Right)]
-        public void SavedBearingOverridesRenderFrustumAtEveryDepth(int sign, int expected)
-        {
-            var projection = Matrix4x4.Perspective(120, 1, .01f, 100);
-            var frame = new NoteEdgeGuide.Frame(.6, Matrix4x4.identity, projection, projection, 45);
-            frame.Include(NoteState.Pending, .9, new Vector3(sign, 2, -1));
-            frame.Include(NoteState.Pending, 1.03, new Vector3(sign * 1.5f, 0, -1));
-            Assert.AreEqual(Side.None, frame.Sides);
-            frame.Include(NoteState.Pending, .9, new Vector3(sign * .75f, -1, -.5f));
-            Assert.AreEqual((Side)expected, frame.Sides);
-        }
-
         [TestCase(-1)]
         [TestCase(1)]
-        public void TurnCueStartsBeyondTheConfirmedRedLine(int sign)
+        public void TurnCueStartsStrictlyBeyondSixtyDegrees(int sign)
         {
-            // A 50° red line is saved as 40° per side. The intervening 10°
-            // remain inside the trigger even though the marker is farther in.
-            var frame = new NoteEdgeGuide.Frame(.6, Matrix4x4.identity, default, default, 40);
-            Vector3 At(float degrees) => new Vector3(sign * Mathf.Tan(degrees * Mathf.Deg2Rad), 3, -1);
-            frame.Include(NoteState.Pending, .5, At(40.1f));
-            frame.Include(NoteState.Pending, .5, At(49.9f));
-            frame.Include(NoteState.Pending, .5, At(50));
-            Assert.AreEqual(Side.None, frame.Sides);
-            frame.Include(NoteState.Pending, .5, At(50.1f));
+            var frame = View();
+            foreach (float depth in new[] { .25f, 1f, 3f })
+            {
+                foreach (float degrees in new[] { 50f, 55f, 59.99f, 60f })
+                {
+                    float x = sign * depth * Mathf.Tan(degrees * Mathf.Deg2Rad);
+                    frame.Include(NoteState.Pending, .3, new Vector3(x, 2, -depth));
+                    Assert.AreEqual(Side.None, frame.Sides, $"At {degrees}° and depth {depth}");
+                }
+            }
+            frame.Include(NoteState.Pending, .3, new Vector3(sign * Mathf.Tan(60.01f * Mathf.Deg2Rad), 0, -1));
             Assert.AreEqual(sign < 0 ? Side.Left : Side.Right, frame.Sides);
         }
 
-        [TestCase(-1)]
-        [TestCase(1)]
-        public void MaximumCalibrationIncludesTheExactSideButNotBehind(int sign)
-        {
-            var frame = new NoteEdgeGuide.Frame(.6, Matrix4x4.identity, default, default, 80);
-            frame.Include(NoteState.Pending, .5, new Vector3(sign, 0, -.001f));
-            frame.Include(NoteState.Pending, .5, new Vector3(sign, 0, 0));
-            Assert.AreEqual(Side.None, frame.Sides);
-            frame.Include(NoteState.Pending, .5, new Vector3(sign, 0, .001f));
-            Assert.AreEqual(sign < 0 ? Side.Left : Side.Right, frame.Sides);
-            frame.Include(NoteState.Pending, .5, Vector3.forward);
-            Assert.AreEqual(Side.Both, frame.Sides);
-        }
-
         [Test]
-        public void LogUsesProjectedTriangleCentersEvenWhenAnEyeClipsTheCalibratedView()
+        public void LogUsesFixedFiftyDegreeViewClippedPerEye()
         {
             var view = Matrix4x4.Scale(new Vector3(1, 1, -1));
-            var clip = Matrix4x4.Perspective(90, 1, .01f, 100) * view;
-            string fields = NoteEdgeLog.Ranges(clip, 40);
-            StringAssert.Contains("visibleDeg=[-40.00,40.00]", fields);
-            StringAssert.Contains("leftTriangleDeg=-33.06 rightTriangleDeg=33.06", fields);
+            var clip = Matrix4x4.Perspective(110, 1, .01f, 100) * view;
+            string fields = NoteEdgeLog.Ranges(clip);
+            StringAssert.Contains("visibleDeg=[-50.00,50.00]", fields);
+            StringAssert.Contains("leftTriangleDeg=-43.01 rightTriangleDeg=43.01", fields);
             var shifted = Matrix4x4.Frustum(-1.2f, .8f, -1, 1, 1, 100) * view;
-            StringAssert.Contains("visibleDeg=[-40.00,38.66]", NoteEdgeLog.Ranges(shifted, 40));
-            StringAssert.Contains("visibleDeg=[-50.19,38.66]", NoteEdgeLog.Ranges(shifted, 0));
+            StringAssert.Contains("visibleDeg=[-50.00,38.66]", NoteEdgeLog.Ranges(shifted));
         }
 
         [Test]
-        public void LogPersistsCalibrationAndOnlyChangesOfSide()
+        public void LogPersistsFixedViewAndOnlyChangesOfSide()
         {
             string dir = Path.Combine(Application.temporaryCachePath, System.Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
@@ -181,27 +120,24 @@ namespace Freeman.Tests
                 camera.fieldOfView = 90;
                 camera.transform.SetPositionAndRotation(new Vector3(12, 5, -1), Quaternion.Euler(23, 70, 10));
                 var log = new NoteEdgeLog(dir);
-                log.View(camera, 40, true);
-                log.Begin(camera, 40);
-                log.Begin(camera, 40);
+                log.Begin(camera);
+                log.Begin(camera);
                 string file = Path.Combine(dir, "edge-guide.log");
                 var rows = File.ReadAllLines(file);
-                Assert.AreEqual(4, rows.Length);
-                StringAssert.Contains("disappearedDeg=50", rows[0]);
-                StringAssert.Contains("playerDeg=[-40.00,40.00] fovDeg=80.00 triggerDeg=[-50.00,50.00] triangleInsetDeg=4.00 circumdiameterDeg=5.00 triangleAlpha=0.60 fadeStart=1.7 fadeComplete=1.5", rows[0]);
-                StringAssert.Contains("event=play", rows[2]);
-                StringAssert.Contains("triggerDeg=[-50.00,50.00]", rows[2]);
-                StringAssert.Contains("eye=Mono", rows[3]);
-                StringAssert.Contains("leftTriangleDeg=-33.06 rightTriangleDeg=33.06", rows[3]);
+                Assert.AreEqual(2, rows.Length);
+                StringAssert.Contains("event=play source=fixed playerDeg=[-50.00,50.00] fovDeg=100.00 triggerDeg=[-60.00,60.00]", rows[0]);
+                StringAssert.Contains("triangleInsetDeg=4.00 circumdiameterDeg=5.00 triangleAlpha=0.60 fadeStart=1.7 fadeComplete=1.5", rows[0]);
+                StringAssert.Contains("eye=Mono", rows[1]);
+                StringAssert.Contains("leftTriangleDeg=-37.99 rightTriangleDeg=37.99", rows[1]);
                 foreach (var side in new[] { Side.None, Side.Left, Side.Left, Side.Both, Side.Right, Side.None })
                     log.Marker(side);
                 log.Flush();
                 rows = File.ReadAllLines(file);
-                Assert.AreEqual(8, rows.Length);
-                StringAssert.EndsWith("event=triangle side=Left", rows[4]);
-                StringAssert.EndsWith("side=Both", rows[5]);
-                StringAssert.EndsWith("side=Right", rows[6]);
-                StringAssert.EndsWith("side=None", rows[7]);
+                Assert.AreEqual(6, rows.Length);
+                StringAssert.EndsWith("event=triangle side=Left", rows[2]);
+                StringAssert.EndsWith("side=Both", rows[3]);
+                StringAssert.EndsWith("side=Right", rows[4]);
+                StringAssert.EndsWith("side=None", rows[5]);
             }
             finally
             {
@@ -263,14 +199,14 @@ namespace Freeman.Tests
         }
 
         [UnityTest]
-        public IEnumerator CalibrationLinesAndArrowsShareAngularProjection()
+        public IEnumerator FixedViewProjectsBothMarkersAndPreservesTransparentNotes()
         {
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
                 Assert.Ignore("Requires a graphics device.");
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return new EnterPlayMode();
             const int size = 512;
-            var camera = new GameObject("Calibration test camera", typeof(Camera)).GetComponent<Camera>();
+            var camera = new GameObject("Fixed view test camera", typeof(Camera)).GetComponent<Camera>();
             camera.enabled = false;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Color.clear;
@@ -281,7 +217,7 @@ namespace Freeman.Tests
             camera.targetTexture = target;
             camera.aspect = 1;
             camera.fieldOfView = 90;
-            var guide = new NoteEdgeGuide(camera, 30);
+            var guide = new NoteEdgeGuide(camera);
             var skin = IceNoteSkin.Create(true);
             void Read()
             {
@@ -289,35 +225,14 @@ namespace Freeman.Tests
                 RenderTexture.active = target;
                 pixels.ReadPixels(new Rect(0, 0, size, size), 0, 0);
             }
-            bool Red(int x)
-            {
-                var c = pixels.GetPixel(x, 256);
-                return c.r > .9f && c.g < .2f;
-            }
             try
             {
-                guide.DrawCalibration(0);
-                Read();
-                Assert.IsTrue(Red(256));
-                yield return null;
                 camera.transform.SetPositionAndRotation(new Vector3(3,2,-4), Quaternion.Euler(20,68,0));
-                guide.DrawCalibration(30);
-                Read();
-                Assert.True(Red(108) && Red(403));
-                Assert.False(Red(256));
-                yield return null;
-                guide.DrawCalibration(50);
-                Read();
-                for (int x = 0; x < size; x++) Assert.False(Red(x));
-                yield return null;
                 var both = View();
                 both.Include(NoteState.Pending, .3, Vector3.forward);
                 guide.Draw(both);
                 Read();
-                float extent = size * .5f * Mathf.Tan(30 * Mathf.Deg2Rad);
-                CheckTrianglesOnly(pixels, Side.Both, size * .5f - extent, size * .5f + extent);
-                Assert.AreEqual(.6f, pixels.GetPixel(145, 256).a, .01f);
-                Assert.AreEqual(.6f, pixels.GetPixel(366, 256).a, .01f);
+                CheckTrianglesOnly(pixels, Side.Both, 0, size);
                 Assert.Less(pixels.GetPixel(256, 256).g, .01f);
 
                 // A transparent note near the edge must keep its original color and alpha.
@@ -333,15 +248,6 @@ namespace Freeman.Tests
                 Assert.Less(original.r, .95f);
                 Assert.AreEqual(original, withGuide);
                 Assert.Less(pixels.GetPixel(120, 100).a, .01f);
-
-                // With a 15° disappearance angle the saved half-view is only 5°.
-                // Overlapping bases must not darken the center to 84% opacity.
-                guide.Dispose();
-                guide = new NoteEdgeGuide(camera, 5);
-                guide.Draw(both);
-                Read();
-                Assert.AreEqual(.6f, pixels.GetPixel(255, 256).a, .01f);
-                Assert.AreEqual(.6f, pixels.GetPixel(256, 256).a, .01f);
             }
             finally
             {
@@ -387,8 +293,8 @@ namespace Freeman.Tests
                     camera.transform.rotation = stage.rotation * Quaternion.Euler(0, turn, 0);
                     var frame = guide.BeginFrame(stage, .6);
                     double until = side == Side.None ? -.1 : side == Side.Both ? .96 : .8;
-                    frame.Include(NoteState.Pending, until, Quaternion.Euler(0, -60, 0) * Vector3.forward);
-                    frame.Include(NoteState.Pending, until, Quaternion.Euler(0, 60, 0) * Vector3.forward);
+                    frame.Include(NoteState.Pending, until, Quaternion.Euler(0, -65, 0) * Vector3.forward);
+                    frame.Include(NoteState.Pending, until, Quaternion.Euler(0, 65, 0) * Vector3.forward);
                     Assert.AreEqual(side, frame.Sides);
                     guide.Draw(frame);
                     camera.Render();
@@ -413,18 +319,14 @@ namespace Freeman.Tests
         }
 
         [Test]
-        public void MovingStageUsesHeadSpaceAndTheActualProjection()
+        public void MovingStageUsesHeadSpace()
         {
             var view = Matrix4x4.TRS(new Vector3(2, 0, -1), Quaternion.Euler(0, -90, 0), Vector3.one);
-            var narrow = Matrix4x4.Perspective(60, 1, .01f, 100) * view;
-            var wide = Matrix4x4.Perspective(110, 1, .01f, 100) * view;
-            var target = Vector3.forward;
-            var frame = new NoteEdgeGuide.Frame(.6, view, narrow, narrow);
-            frame.Include(NoteState.Pending, .2, target);
-            Assert.AreEqual(Side.Right, frame.Sides);
-            frame = new NoteEdgeGuide.Frame(.6, view, wide, wide);
-            frame.Include(NoteState.Pending, .2, target);
+            var frame = new NoteEdgeGuide.Frame(.6, view);
+            frame.Include(NoteState.Pending, .2, Vector3.forward);
             Assert.AreEqual(Side.None, frame.Sides);
+            frame.Include(NoteState.Pending, .2, Vector3.zero);
+            Assert.AreEqual(Side.Right, frame.Sides);
         }
     }
 }

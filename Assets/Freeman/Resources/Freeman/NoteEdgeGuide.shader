@@ -17,7 +17,7 @@ Shader "Freeman/Note Edge Guide"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
-                float4 _Sides; // Left and right levels, red calibration lines, use measured bearings.
+                float4 _Sides; // Left and right marker intensities.
                 float4 _LeftRay, _RightRay;
                 float4 _TriangleInk; // Premultiplied.
                 float _AnchorFraction, _InsetTan, _RadiusTan;
@@ -53,19 +53,8 @@ Shader "Freeman/Note Edge Guide"
                 float side = left ? -1 : 1;
                 output.level = left ? _Sides.x : _Sides.y;
                 output.sideDistance = 1;
-                float2 edges = float2(-1, 1);
-                if (_Sides.w > 0)
-                    edges = float2(ProjectBearing(_LeftRay.xyz, -1), ProjectBearing(_RightRay.xyz, 1));
+                float2 edges = float2(ProjectBearing(_LeftRay.xyz, -1), ProjectBearing(_RightRay.xyz, 1));
                 float t = input.position.z;
-                if (_Sides.z > 0)
-                {
-                    // Keep an off-screen line off-screen. Its disappearance is the measurement.
-                    float x = (left ? edges.x : edges.y) + side * (2 * t - 1) * .009;
-                    output.positionCS = float4(x, input.position.y * .24, .5, 1);
-                    output.local = float2(2 * t - 1, 0);
-                    return output;
-                }
-
                 // Anchor each marker in this eye's visible span, then rotate it inward.
                 edges = clamp(edges, -1, 1);
                 float anchor = lerp(edges.x, edges.y, left ? _AnchorFraction : 1 - _AnchorFraction);
@@ -83,8 +72,7 @@ Shader "Freeman/Note Edge Guide"
                 output.local = float2(2 * t - 1, input.position.y) * 1.2;
                 float3 ray = axis + (outward * output.local.x + up * output.local.y) * _RadiusTan;
                 float2 xy = ray.xy * scale + ray.z * shift;
-                // At the smallest calibration the two bases can overlap. When both
-                // are visible, blend each half of the view only once.
+                // Blend each half of the view only once if the triangles overlap.
                 if (min(_Sides.x, _Sides.y) > 0)
                     output.sideDistance = side * (xy.x + ray.z * (edges.x + edges.y) * .5);
                 output.positionCS = float4(xy * (output.level > 0 ? 1 : 0), -.5 * ray.z, -ray.z);
@@ -94,11 +82,6 @@ Shader "Freeman/Note Edge Guide"
             half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                if (_Sides.z > 0)
-                {
-                    half core = 1 - smoothstep(.60h, .86h, abs(input.local.x));
-                    return half4(lerp(.08h, 1.0h, core), .01h, .015h, 1);
-                }
                 // In the tangent plane the vertices are (R, 0) and
                 // (-R/2, ±sqrt(3)R/2). The local +X axis always points outward.
                 float2 p = input.local;

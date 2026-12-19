@@ -23,7 +23,6 @@ namespace Freeman
         }
         readonly RhythmGame game;
         readonly View[] views;
-        readonly LineRenderer[] tapPredictionRays = new LineRenderer[2];
         readonly Text title, message, hint;
         readonly TutorialDemo demo;
         float floorY;
@@ -82,7 +81,7 @@ namespace Freeman
             floor = MakePrimitive("Ground reference grid", PrimitiveType.Plane, game.floorMaterial, Root);
             walls = new PlayfieldWalls(Root, ranks: ranks);
             if (!game.ThirdPerson && game.head.TryGetComponent<Camera>(out var camera))
-                edgeGuide = new NoteEdgeGuide(camera, NoteEdgeGuide.SavedHalfAngle);
+                edgeGuide = new NoteEdgeGuide(camera);
             if (game.Map.Sphere?.Keys.Count > 1 || !game.Map.AudioEnd.HasValue)
                 movementGuide = new MovementGuide(Root, game.Map, game.Stride, game.reach, game.NoteApproachSeconds);
             if (game.AutoPlaying && game.AutomaticHits)
@@ -111,15 +110,6 @@ namespace Freeman
                 actor = new GameObject("Auto player").transform;
                 actor.SetParent(Root, false);
                 performer = new TutorialFigure(actor, holdMaterial, .82f, faceForward: true);
-            }
-            for (int index = 0; index < tapPredictionRays.Length; index++)
-            {
-                var rayColor = index == 0 ? new Color32(136,255,204,220) : new Color32(255,204,136,220);
-                var ray = MakeLine(index == 0 ? "Left Tap prediction ray" : "Right Tap prediction ray",
-                    game.neutralMaterial, Root, .008f, 2);
-                ray.startColor = ray.endColor = rayColor;
-                ray.gameObject.SetActive(false);
-                tapPredictionRays[index] = ray;
             }
             views = new View[game.Map.Notes.Length];
             for (int i = 0; i < views.Length; i++)
@@ -498,19 +488,6 @@ namespace Freeman
             if (game.State == SessionState.Finished && resultsPanel.activeSelf) return;
             var edges = edgeGuide != null && game.State == SessionState.Playing && lesson == null
                 ? edgeGuide.BeginFrame(Root, game.NoteApproachSeconds) : default;
-            for (int index = 0; index < tapPredictionRays.Length; index++)
-            {
-                var sample = index == 0 ? left : right;
-                var velocity = sample.Velocity;
-                bool showRay = game.State != SessionState.Finished && game.showTapPredictionRay && sample.Tracked && velocity.magnitude >= RhythmJudge.MinimumTapPredictionSpeed &&
-                    game.Judge.TapPredictionSeconds > 0;
-                tapPredictionRays[index].gameObject.SetActive(showRay);
-                if (showRay)
-                {
-                    tapPredictionRays[index].SetPosition(0, sample.Position);
-                    tapPredictionRays[index].SetPosition(1, sample.Position + velocity * game.Judge.TapPredictionSeconds);
-                }
-            }
             for (int i = 0; i < views.Length; i++)
             {
                 var view = views[i]; var note = game.Map.Notes[i]; var state = game.Judge.States[i];
@@ -545,7 +522,7 @@ namespace Freeman
                     // A nondirectional circle faces the viewer; no old flick arrow rotates here.
                     view.HoldCursor.transform.rotation = game.head.rotation;
                     double from = game.AutomaticHits ? (state == NoteState.Holding ? seconds : path.Start) : game.Judge.HoldFrontier(i);
-                    double to = game.Judge.VisibleEnd(i, seconds);
+                    double to = System.Math.Min(path.End, seconds + game.NoteApproachSeconds);
                     bool draw = (state == NoteState.Pending || state == NoteState.Holding || tailAlpha > 0) && from < to;
                     if (view.Prism != null)
                     {

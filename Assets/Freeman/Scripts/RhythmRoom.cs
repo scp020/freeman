@@ -31,16 +31,6 @@ namespace Freeman
         internal const string ApproachPreferencePrefix = "Freeman.Room.ApproachMilliseconds.";
         internal const int MinApproachMs = 100, MaxApproachMs = 2000;
         const int ApproachIncrementMs = 10;
-        const string PredictionPreference = "Freeman.Room.TapPredictionCentiseconds";
-        const string FlickThicknessPreference = "Freeman.Room.FlickThicknessCentimetres";
-        const string HoldJudgementPreference = "Freeman.Room.HoldThicknessCentimetres";
-        const string FlickAnglePreference = "Freeman.Room.FlickDirectionToleranceDegrees";
-        const int MaxPredictionCentiseconds = 50;
-        const int DefaultFlickThicknessCentimetres = (int)(RhythmJudge.DefaultFlickHitRadius * 100f);
-        const int MinFlickThicknessCentimetres = 5, MaxFlickThicknessCentimetres = 50;
-        const int DefaultHoldJudgementCentimetres = (int)(RhythmJudge.DefaultHoldJudgementRadius * 100f);
-        const int MinHoldJudgementCentimetres = 5, MaxHoldJudgementCentimetres = 50;
-        const int DefaultFlickAngleDegrees = 60, MinFlickAngleDegrees = 15, MaxFlickAngleDegrees = 90;
         static readonly Color Accent = new Color(.46f, .95f, .81f);
         static readonly Color Amber = new Color(1, .78f, .38f);
         static readonly Vector3 PanelPosition = new Vector3(0, RhythmStage.DialogHeightOffset, 1.45f);
@@ -237,12 +227,6 @@ namespace Freeman
         int reachStep = Mathf.Clamp(PlayerPrefs.GetInt(ReachPreference, DefaultReach), MinReach, MaxStep), row;
         int noteRadiusMillimetres = Mathf.Clamp(PlayerPrefs.GetInt(NoteRadiusPreference, DefaultNoteRadiusMillimetres),
             MinNoteRadiusMillimetres, MaxNoteRadiusMillimetres);
-        int flickThicknessCentimetres = Mathf.Clamp(PlayerPrefs.GetInt(FlickThicknessPreference, DefaultFlickThicknessCentimetres),
-            MinFlickThicknessCentimetres, MaxFlickThicknessCentimetres);
-        int holdJudgementCentimetres = Mathf.Clamp(PlayerPrefs.GetInt(HoldJudgementPreference, DefaultHoldJudgementCentimetres),
-            MinHoldJudgementCentimetres, MaxHoldJudgementCentimetres);
-        int flickAngleDegrees = Mathf.Clamp(PlayerPrefs.GetInt(FlickAnglePreference, DefaultFlickAngleDegrees),
-            MinFlickAngleDegrees, MaxFlickAngleDegrees);
         readonly Camera eyeCamera;
         readonly SunsetSky sky;
         bool sunset = PlayerPrefs.GetInt(SunsetPreference, 1) != 0;
@@ -253,10 +237,8 @@ namespace Freeman
         // A temporary override, independent of the saved passthrough slider.
         internal const float CalibrationFadeSeconds = .45f;
         float calibrationFade;
-        NoteEdgeGuide viewGuide;
-        internal int? ViewCalibrationDegrees { get; private set; }
-        bool Calibrating => !atHome && !locked && !WorkshopActive && !ViewCalibrationDegrees.HasValue;
-        enum Setting { Step, Reach, Radius, Speed, Height, Vibration, Ray, Background, Brightness, Prediction, Thickness, HoldJudgement, Angle }
+        bool Calibrating => !atHome && !locked && !WorkshopActive;
+        enum Setting { Step, Reach, Radius, Speed, Height, Vibration, Background, Brightness }
         static readonly Setting[] Rows = (Setting[])Enum.GetValues(typeof(Setting));
         bool editing;
         RhythmSettingsPreview preview;
@@ -288,7 +270,7 @@ namespace Freeman
             }
             origin = game.head.GetComponentInParent<XROrigin>();
             songs = new[] {
-                new Song(Chapter.Official, "Gekkou", "GEKKOU", ("freedom", "13+")),
+                new Song(Chapter.Official, "Gekkou", "GEKKOU", ("constraint", "7"), ("freedom", "13+")) { Selected = 1 },
                 new Song(Chapter.Official, "UmiyuriKaiteitan", "UMIYURI KAITEITAN", ("constraint", "6"), ("freedom", "13")),
                 new Song(Chapter.Official, "Meinichi", "MEINICHI", ("liberity", "14")),
                 new Song(tutorial),
@@ -554,18 +536,6 @@ namespace Freeman
                 return true;
             }
 
-            if (ViewCalibrationDegrees.HasValue)
-            {
-                if (back && !applicationPaused)
-                {
-                    ViewCalibrationDegrees = null;
-                    SetCalibrationLayout(true);
-                    ApplyBackground();
-                    Measure(false, floor, tracked);
-                }
-                else AdjustView(confirm, tracked, stick);
-                return false;
-            }
             if (!locked && !applicationPaused && back)
             {
                 if (!boundaryConfirmed) { ReturnHome(); return false; }
@@ -597,7 +567,7 @@ namespace Freeman
             }
             if (!locked)
             {
-                Measure(confirm && !back, floor, tracked, stick);
+                Measure(confirm && !back, floor, tracked);
                 return false;
             }
             if (!tracked || applicationPaused)
@@ -650,7 +620,7 @@ namespace Freeman
                 if (!applicationPaused) LeaveTutorial();
                 return true;
             }
-            if (applicationPaused || (!Calibrating && !ViewCalibrationDegrees.HasValue)) return false;
+            if (applicationPaused || !Calibrating) return false;
             ReturnHome();
             return true;
         }
@@ -782,18 +752,6 @@ namespace Freeman
 
         internal static float NoteHeightOffset => NoteHeightOffsetCentimetres / 100f;
 
-        internal static float FlickHitRadius => Mathf.Clamp(PlayerPrefs.GetInt(FlickThicknessPreference, DefaultFlickThicknessCentimetres),
-            MinFlickThicknessCentimetres, MaxFlickThicknessCentimetres) / 100f;
-
-        internal static float HoldJudgementRadius => Mathf.Clamp(PlayerPrefs.GetInt(HoldJudgementPreference, DefaultHoldJudgementCentimetres),
-            MinHoldJudgementCentimetres, MaxHoldJudgementCentimetres) / 100f;
-
-        internal static float FlickDirectionToleranceDegrees => Mathf.Clamp(PlayerPrefs.GetInt(FlickAnglePreference, DefaultFlickAngleDegrees),
-            MinFlickAngleDegrees, MaxFlickAngleDegrees);
-
-        internal static float TapPredictionSeconds(float sceneDefault) => PlayerPrefs.HasKey(PredictionPreference)
-            ? Mathf.Clamp(PlayerPrefs.GetInt(PredictionPreference), 0, MaxPredictionCentiseconds) / 100f : sceneDefault;
-
         string SpeedSettingText()
         {
             var chart = settingsSong.Current;
@@ -809,15 +767,10 @@ namespace Freeman
             Setting.Speed => ("流速", $"提前 {settingsSong.ApproachMs(settingsSong.Current)} 毫秒"),
             Setting.Vibration => ("振动强度", $"{Mathf.RoundToInt(game.hitFeedbackSettings.masterStrength * 100)}%"),
             Setting.Height => ("音符高度", $"{NoteHeightOffsetCentimetres:+0;-0;0} 厘米"),
-            Setting.Ray => ("点击预测射线", game.showTapPredictionRay ? "开启" : "关闭"),
             Setting.Background => ("背景", !realityBackgroundAvailable ? "透视不可用" :
                 realityWeight == 0 ? (sunset ? "霓虹落日" : "黑色网格") : realityWeight == 100 ? "现实透视" :
                 sunset ? "落日＋透视" : "网格＋透视"),
             Setting.Brightness => ("透视权重", $"{realityWeight}%"),
-            Setting.Prediction => ("点击预测时长", $"{TapPredictionSeconds(game.tapPredictionSeconds):0.00} 秒"),
-            Setting.Thickness => ("长条滑击半径", $"{flickThicknessCentimetres} 厘米"),
-            Setting.HoldJudgement => ("原地长按厚度", $"{holdJudgementCentimetres} 厘米"),
-            Setting.Angle => ("滑击方向容差", $"{flickAngleDegrees}°"),
             _ => throw new ArgumentOutOfRangeException(nameof(setting))
         };
 
@@ -875,9 +828,6 @@ namespace Freeman
                     ChangePreference(NoteHeightPreference, NoteHeightOffsetCentimetres, delta * NoteHeightIncrement,
                         -MaxNoteHeightOffset, MaxNoteHeightOffset);
                     break;
-                case Setting.Ray:
-                    game.showTapPredictionRay = !game.showTapPredictionRay;
-                    break;
                 case Setting.Vibration:
                     game.hitFeedbackSettings.masterStrength = ChangePreference(VibrationPreference,
                         Mathf.RoundToInt(game.hitFeedbackSettings.masterStrength * 100), delta * 10, 0, 200) / 100f;
@@ -904,22 +854,6 @@ namespace Freeman
                     PlayerPrefs.SetInt(RealityBackgroundPreference, weight > 0 ? 1 : 0);
                     PlayerPrefs.Save();
                     ApplyBackground();
-                    break;
-                case Setting.Prediction:
-                    ChangePreference(PredictionPreference, Mathf.RoundToInt(100 * TapPredictionSeconds(game.tapPredictionSeconds)),
-                        delta, 0, MaxPredictionCentiseconds);
-                    break;
-                case Setting.Thickness:
-                    flickThicknessCentimetres = ChangePreference(FlickThicknessPreference, flickThicknessCentimetres,
-                        delta, MinFlickThicknessCentimetres, MaxFlickThicknessCentimetres);
-                    break;
-                case Setting.HoldJudgement:
-                    holdJudgementCentimetres = ChangePreference(HoldJudgementPreference, holdJudgementCentimetres,
-                        delta, MinHoldJudgementCentimetres, MaxHoldJudgementCentimetres);
-                    break;
-                case Setting.Angle:
-                    flickAngleDegrees = ChangePreference(FlickAnglePreference, flickAngleDegrees, delta * 5,
-                        MinFlickAngleDegrees, MaxFlickAngleDegrees);
                     break;
             }
             if (preview != null) ConfigurePreview();
@@ -975,7 +909,7 @@ namespace Freeman
             }
         }
 
-        void Measure(bool confirm, float floor, bool tracked, Vector2 stick = default)
+        void Measure(bool confirm, float floor, bool tracked)
         {
             if (!panel.gameObject.activeSelf) SetCalibrationLayout(true);
             bool ready = tracked && realityBackgroundAvailable && !applicationPaused;
@@ -1002,12 +936,14 @@ namespace Freeman
             if (confirm && check != RhythmRoomArea.Check.Valid) rejected = true;
             else if (confirm && corners == 3)
             {
-                shell.Hide();
-                diagram.Show(false);
-                SetCalibrationLayout(false);
-                ViewCalibrationDegrees = 0;
-                stickReleased = stick.sqrMagnitude < .16f;
-                AdjustView(false, tracked, default, entering: true);
+                confirmedArea = area;
+                EnterLobby();
+                if (PlayerPrefs.GetInt(RhythmTutorial.InvitationPreference) == 0)
+                {
+                    tutorialState = TutorialState.Invitation;
+                    HideTutorialLobby();
+                    ShowTutorialInvitation();
+                }
                 return;
             }
             else if (confirm)
@@ -1077,55 +1013,6 @@ namespace Freeman
             body.color = justMarked || corners == 0 || corners == 3 ? Color.white :
                 valid ? CalibrationShell.Green : new Color(1, .48f, .43f);
             controls.color = new Color(.78f, .86f, .95f);
-        }
-
-        // This state precedes both the first tutorial invitation and chapter selection.
-        // Stay outside InLobby so only the right stick and A are routed here.
-        void AdjustView(bool confirm, bool tracked, Vector2 stick, bool entering = false)
-        {
-            int angle = ViewCalibrationDegrees.Value;
-            bool ready = tracked && !applicationPaused;
-            if (!ready) stickReleased = false;
-            else if (!entering)
-            {
-                int step = ReadStick(stick).x;
-                angle = Mathf.Clamp(angle + step * NoteEdgeGuide.StepDegrees, 0, NoteEdgeGuide.MaxDegrees);
-                ViewCalibrationDegrees = angle;
-                // Confirm only an angle the player has already seen, with positive usable width.
-                if (confirm && step == 0 && angle > NoteEdgeGuide.SafetyMargin)
-                {
-                    int halfAngle = angle - NoteEdgeGuide.SafetyMargin;
-                    PlayerPrefs.SetInt(NoteEdgeGuide.AnglePreference, halfAngle);
-                    PlayerPrefs.Save();
-                    new NoteEdgeLog().View(eyeCamera, halfAngle, true);
-                    ViewCalibrationDegrees = null;
-                    confirmedArea = area;
-                    EnterLobby();
-                    if (PlayerPrefs.GetInt(RhythmTutorial.InvitationPreference) == 0)
-                    {
-                        tutorialState = TutorialState.Invitation;
-                        HideTutorialLobby();
-                        ShowTutorialInvitation();
-                    }
-                    return;
-                }
-            }
-
-            Show(true, $"视角调试    左右各 {angle}°",
-                ready ? "目视正前方，向右拨动右手摇杆，每次向外移 5°" : "请停在原地，等待追踪恢复",
-                !ready ? "" : angle > NoteEdgeGuide.SafetyMargin
-                    ? "两条红线刚好都看不见时按 A 确认    ·    向左拨可退回"
-                    : "两条红线刚好都看不见时按 A 确认");
-            panel.localPosition = new Vector3(0, -.74f, 1.45f);
-            panel.sizeDelta = new Vector2(820, 228);
-            panel.localScale = Vector3.one * .00128f;
-            title.rectTransform.anchoredPosition = Vector2.up * 66;
-            controls.rectTransform.anchoredPosition = Vector2.down * 65;
-            if (ready && eyeCamera)
-            {
-                viewGuide ??= new NoteEdgeGuide(eyeCamera);
-                viewGuide.DrawCalibration(angle);
-            }
         }
 
         void EnterLobby()
@@ -1404,7 +1291,6 @@ namespace Freeman
 
         void ResetCalibration()
         {
-            ViewCalibrationDegrees = null;
             ClearTutorial();
             StopPreview();
             CloseSettings();
@@ -1648,7 +1534,6 @@ namespace Freeman
             RemoveLobby();
             if (tracking != null) tracking.trackingOriginUpdated -= OnOriginChanged;
             setPassthrough(false);
-            viewGuide?.Dispose();
             sky?.Dispose();
             if (eyeCamera) eyeCamera.backgroundColor = originalClear;
             shell.Dispose();
