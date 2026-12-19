@@ -265,7 +265,7 @@ PlayerSettings:
   templatePackageId: com.unity.template.urp-blank@17.0.12
   templateDefaultScene: Assets/Freeman/Scenes/RhythmPrototype.unity
   useCustomMainManifest: 0
-  useCustomLauncherManifest: 0
+  useCustomLauncherManifest: 1
   useCustomMainGradleTemplate: 0
   useCustomLauncherGradleManifest: 0
   useCustomBaseGradleTemplate: 0

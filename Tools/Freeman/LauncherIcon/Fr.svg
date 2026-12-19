@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2.25 -1.5 13 13" width="256px" height="256px">
+    <defs>
+        <style>
+            :root {
+                color-scheme: dark;
+            }
+        </style>
+    </defs>
+    <g style="transform: skewX(-10deg);">
+        <polygon fill="#f05" points="0,0 0,10 3,10 3,2 8,2 9,0"/>
+        <polygon fill="#0cf" points="4,3 4,10 7,10 7,5 10,5 11,3"/>
+    </g>
+</svg>
