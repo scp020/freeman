@@ -1,5 +1,7 @@
 {
     "ar": 800,
+    "performanceScene": "Assets/Freeman/Resources/FreemanSongs/Gekkou/Gekkou_Env.unity",
+    "performancePrefab": "FreemanSongs/Gekkou/GekkouPerformance",
     "trail": [
         {"t": 0, "v": 0.25},
         {"t": 16, "v": 0, "w": -15},

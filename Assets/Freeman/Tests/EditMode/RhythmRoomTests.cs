@@ -138,6 +138,55 @@ namespace Freeman.Tests
         }
 
         [UnityTest]
+        public IEnumerator OrdinarySongsKeepTheirRoundedWallsAndLiveScores()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var game = CreateRoomGame();
+            game.head.position = Vector3.up * 1.65f;
+            Assert.IsTrue(RhythmRoomArea.TryMeasure(Vector3.zero, Vector3.right * 8,
+                new Vector3(8, 0, 10), out var roomArea));
+            var map = Load("UmiyuriKaiteitan", "freedom");
+            var clip = Resources.Load<AudioClip>("FreemanSongs/UmiyuriKaiteitan/UmiyuriKaiteitan");
+            Assert.IsTrue(clip.LoadAudioData());
+            Assert.IsTrue(game.StartRoomChart(map, clip, map.Title, .4f, .7f, roomArea, roomArea.Area.center, 1.65f));
+            var playfield = game.transform.Find("Freeman Playfield (Runtime)");
+            var stage = (RhythmStage)typeof(RhythmGame).GetField("stage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(game);
+            stage.Render(default, default, 0);
+            var walls = playfield.Find("Playfield walls");
+            Assert.IsTrue(walls.gameObject.activeInHierarchy);
+            Assert.That(walls.childCount, Is.EqualTo(4));
+            for (int i = 0; i < 4; i++)
+            {
+                var wall = walls.GetChild(i);
+                var board = wall.Find("Scoreboard");
+                Assert.That(Vector3.Dot(board.forward, (wall.position - walls.position).normalized), Is.GreaterThan(.999f));
+                Assert.AreEqual(RenderMode.WorldSpace, board.GetComponent<Canvas>().renderMode);
+                Assert.AreEqual(game.Judge.LiveResult.PercentText, board.Find("Score").GetComponent<Text>().text);
+                Assert.AreEqual("SSS", board.Find("Grade/Letter 0").GetComponent<MeshFilter>().sharedMesh.name);
+                var combo = board.Find("Combo").GetComponent<Text>();
+                Assert.AreEqual(game.Judge.Combo.ToString("00"), combo.text);
+                Assert.That(combo.fontSize, Is.GreaterThan(100));
+                var grid = wall.Find("Grid");
+                Assert.That(grid.GetComponent<Renderer>().sharedMaterial.shader.name, Is.EqualTo("Freeman/Wall Grid"));
+                var mesh = grid.GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(mesh.vertexCount, Is.EqualTo(2 * RhythmRoomArea.SideSamples));
+                var pointsOnWall = mesh.vertices;
+                for (int j = 0; j < RhythmRoomArea.SideSamples; j++)
+                {
+                    Vector2 actual = roomArea.ToRoom(grid.TransformPoint(pointsOnWall[2 * j]));
+                    Assert.That(Vector2.Distance(actual, roomArea.ToRoom(roomArea.PerimeterPoint(i,j))), Is.LessThan(.0001f));
+                }
+                var half = i % 2 == 0 ? roomArea.Area.height * .5f : roomArea.Area.width * .5f;
+                var side = Quaternion.Euler(0, i * 90, 0) * Vector3.forward * half;
+                var expected = roomArea.Area.center + RhythmRoomArea.Horizontal(side);
+                Assert.That(Vector2.Distance(roomArea.ToRoom(grid.position), expected), Is.LessThan(.0001f));
+                Assert.That(grid.localScale.x, Is.EqualTo(i % 2 == 0 ? roomArea.Area.width : roomArea.Area.height).Within(.0001f));
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator GekkouStickSelectsAndStartsConstraintFromTheExistingPoster()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -162,7 +211,22 @@ namespace Freeman.Tests
             Assert.AreEqual(CameraClearFlags.SolidColor, eye.clearFlags);
             Assert.AreEqual(382, game.Map.Notes.Length);
             Assert.AreEqual(.8, game.NoteApproachSeconds, .00001);
+            yield return AutoPlayTests.WaitForEnvironment(game);
+            var field = game.transform.Find("Freeman Playfield (Runtime)");
+            var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(game.Map.PerformanceScene);
+            var show = scene.GetRootGameObjects().Single(o => o.name == "GekkouPerformance").transform;
+            foreach (var cue in new[] { (12d, "Part1"), (50d, "Part2"), (100d, "Part3"), (130d, "Part4"), (146d, "TR_final") })
+            {
+                game.RecordingFrameSeconds = cue.Item1;
+                game.SendMessage("LateUpdate");
+                Assert.IsTrue(show.Find("Scene/" + cue.Item2).gameObject.activeInHierarchy, cue.Item2);
+                Assert.IsNull(field.Find("Playfield walls"));
+                Assert.IsTrue(field.Find("Ground reference grid").GetComponent<Renderer>().forceRenderingOff);
+            }
             game.TogglePause();
+            Assert.AreEqual(SessionState.Paused, game.State);
+            Assert.IsNull(field.Find("Playfield walls"));
+            game.RecordingFrameSeconds = null;
             room.Update(false, true, false, default);
             Assert.AreEqual(CameraClearFlags.Skybox, eye.clearFlags);
             yield return new ExitPlayMode();
@@ -1715,28 +1779,7 @@ namespace Freeman.Tests
             VerifySliderRibbon(game, (RhythmStage)stage, playfield);
 
             var roomArea = (RhythmRoomArea)room.GetType().GetField("area", privateField).GetValue(room);
-            var walls = playfield.Find("Playfield walls");
-            Assert.That(walls.childCount, Is.EqualTo(4));
-            for (int i = 0; i < 4; i++)
-            {
-                var combo = walls.GetChild(i).Find("Scoreboard/Combo").GetComponent<Text>();
-                Assert.That(combo.fontSize, Is.GreaterThan(100));
-                var grid = walls.GetChild(i).Find("Grid");
-                Assert.That(grid.GetComponent<Renderer>().sharedMaterial.shader.name, Is.EqualTo("Freeman/Wall Grid"));
-                var mesh = grid.GetComponent<MeshFilter>().sharedMesh;
-                Assert.That(mesh.vertexCount, Is.EqualTo(2 * RhythmRoomArea.SideSamples));
-                var pointsOnWall = mesh.vertices;
-                for (int j = 0; j < RhythmRoomArea.SideSamples; j++)
-                {
-                    Vector2 actual = roomArea.ToRoom(grid.TransformPoint(pointsOnWall[2 * j]));
-                    Assert.That(Vector2.Distance(actual, roomArea.ToRoom(roomArea.PerimeterPoint(i,j))), Is.LessThan(.0001f));
-                }
-                var half = i % 2 == 0 ? roomArea.Area.height * .5f : roomArea.Area.width * .5f;
-                var side = Quaternion.Euler(0, i * 90, 0) * Vector3.forward * half;
-                var expected = roomArea.Area.center + RhythmRoomArea.Horizontal(side);
-                Assert.That(Vector2.Distance(roomArea.ToRoom(grid.position), expected), Is.LessThan(.0001f));
-                Assert.That(grid.localScale.x, Is.EqualTo(i % 2 == 0 ? roomArea.Area.width : roomArea.Area.height).Within(.0001f));
-            }
+            Assert.IsNull(playfield.Find("Playfield walls"));
             double targetBeat = -2; // During the first step of Gekkou.
             double targetSeconds = game.Map.BeatToSeconds(targetBeat);
             typeof(RhythmGame).GetField("dspStart", privateField).SetValue(game, AudioSettings.dspTime - targetSeconds);

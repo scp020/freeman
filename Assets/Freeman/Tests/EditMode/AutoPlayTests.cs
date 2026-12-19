@@ -727,24 +727,10 @@ namespace Freeman.Tests
                 "The environment needs a playable baked petal clip.");
             Assert.IsNull(field.Find("Performance origin"), "Must not spawn a second copy.");
             Assert.IsFalse(performance.gameObject.activeInHierarchy, "Hidden during countdown.");
-            var walls = field.Find("Playfield walls");
+            Assert.IsNull(field.Find("Playfield walls"));
             var prompts = head.Find("Playback prompts");
             Assert.That(head.Find("Freeman HUD"), Is.Null);
             Assert.That(prompts.Find("Score"), Is.Null);
-            void VerifyBoards()
-            {
-                Assert.IsTrue(walls.gameObject.activeInHierarchy);
-                Assert.That(walls.childCount, Is.EqualTo(4));
-                foreach (Transform wall in walls)
-                {
-                    var board = wall.Find("Scoreboard");
-                    Assert.That(board.GetComponent<Canvas>().renderMode, Is.EqualTo(RenderMode.WorldSpace));
-                    Assert.That(board.Find("Score").GetComponent<Text>().text, Is.EqualTo(game.Judge.LiveResult.PercentText));
-                    Assert.That(board.Find("Grade/Letter 0").GetComponent<MeshFilter>().sharedMesh.name, Is.EqualTo("SSS"));
-                    Assert.That(board.Find("Combo").GetComponent<Text>().text, Is.EqualTo(game.Judge.Combo.ToString("00")));
-                    Assert.That(Vector3.Dot(board.forward, (wall.position - walls.position).normalized), Is.GreaterThan(.999f));
-                }
-            }
             Render(0);
             Assert.IsTrue(performance.gameObject.activeInHierarchy);
             Assert.That(Vector3.Distance(field.InverseTransformPoint(performance.position), game.Map.TrailPosition(0, game.Stride)), Is.LessThan(.0001f));
@@ -759,7 +745,7 @@ namespace Freeman.Tests
             Assert.IsFalse(overlay.renderPostProcessing);
             Assert.AreEqual(0, eye.cullingMask & foreground.cullingMask);
             Assert.AreEqual(originalMask, eye.cullingMask | foreground.cullingMask);
-            Assert.AreNotEqual(0, foreground.cullingMask & (1 << walls.gameObject.layer));
+            Assert.AreNotEqual(0, foreground.cullingMask & (1 << field.gameObject.layer));
             Assert.AreEqual(LayerMask.GetMask("RomeOutline", "PerformanceBackground"), eye.cullingMask);
             Assert.IsTrue(performance.Find("Scene/Part1").gameObject.activeInHierarchy);
             Assert.IsFalse(performance.Find("RoutePreview").gameObject.activeInHierarchy);
@@ -768,7 +754,7 @@ namespace Freeman.Tests
             Assert.IsEmpty(performance.GetComponentsInChildren<AudioListener>().Where(c => c.enabled));
             Assert.That(game.Judge.Perfect, Is.GreaterThan(0));
             Assert.IsFalse(prompts.gameObject.activeSelf);
-            VerifyBoards();
+            Assert.IsNull(field.Find("Playfield walls"));
             var note = game.Map.Notes[0];
             var hand = field.Find(note.RightHand ? "Auto right hand" : "Auto left hand");
             Assert.That(hand.gameObject.activeSelf, Is.True);
@@ -781,7 +767,7 @@ namespace Freeman.Tests
             var facing = field.rotation;
             head.rotation = Quaternion.Euler(0, 81, 0);
             Render(17);
-            VerifyBoards();
+            Assert.IsNull(field.Find("Playfield walls"));
             Assert.That(Quaternion.Angle(facing, field.rotation), Is.EqualTo(45).Within(.01f));
             Assert.That(head.position, Is.EqualTo(initial));
             Assert.That(head.eulerAngles.y, Is.EqualTo(81).Within(.001));
@@ -797,7 +783,7 @@ namespace Freeman.Tests
             Render(24);
             Assert.IsTrue(performance.gameObject.activeInHierarchy);
             Assert.That(game.VisualSongSeconds, Is.EqualTo(game.Map.BeatToSeconds(17)).Within(.0001));
-            VerifyBoards();
+            Assert.IsNull(field.Find("Playfield walls"));
             Assert.IsTrue(prompts.gameObject.activeSelf);
             Assert.That(Quaternion.Angle(paused,field.rotation), Is.LessThan(.01));
             Tick(x:true);
@@ -808,6 +794,8 @@ namespace Freeman.Tests
                 Assert.That(game.State, Is.EqualTo(SessionState.Playing));
                 Assert.IsTrue(performance.Find("Scene/" + key.Item2).gameObject.activeInHierarchy, key.Item2);
                 Assert.AreSame(foreground, data.cameraStack.Single());
+                Assert.IsTrue(field.Find("Ground reference grid").GetComponent<Renderer>().forceRenderingOff);
+                Assert.IsNull(field.Find("Playfield walls"));
                 if (key.Item2 == "Part3" || key.Item2 == "Part4")
                 {
                     var ocean = performance.Find("Scene/" + key.Item2 + "/Water_Realistic_192m");
@@ -828,7 +816,7 @@ namespace Freeman.Tests
             }
             Render(game.Map.EndBeat + 20);
             Assert.That(game.State, Is.EqualTo(SessionState.Finished));
-            Assert.IsFalse(walls.gameObject.activeSelf);
+            Assert.IsNull(field.Find("Playfield walls"));
             Assert.IsFalse(performance.gameObject.activeInHierarchy, "No performance over the results.");
             Assert.IsTrue(sky.enabled);
             Assert.AreEqual(originalSky, RenderSettings.skybox);
@@ -1018,7 +1006,7 @@ namespace Freeman.Tests
             Assert.IsFalse(impact.gameObject.activeSelf);
             Assert.That(game.State, Is.EqualTo(SessionState.Playing));
             game.SendMessage("LateUpdate");
-            VerifyBoards();
+            Assert.IsNull(field.Find("Playfield walls"));
             Assert.IsFalse(performance.gameObject.activeInHierarchy, "Replay starts with a fresh countdown.");
             game.SendMessage("OnApplicationFocus", false);
             game.SendMessage("OnApplicationFocus", true);

@@ -88,7 +88,7 @@ namespace Freeman
                 performance = ChartPerformance.Create(game.Map, Root, game.Stride);
             floor = MakePrimitive("Ground reference grid", PrimitiveType.Plane, game.floorMaterial, Root);
             gridRenderer = floor.GetComponent<Renderer>();
-            walls = new PlayfieldWalls(Root, ranks: ranks);
+            if (!game.Map.HidePlayfieldWalls) walls = new PlayfieldWalls(Root, ranks: ranks);
             if (!game.ThirdPerson && game.head.TryGetComponent<Camera>(out var camera))
                 edgeGuide = new NoteEdgeGuide(camera);
             if (game.Map.Sphere?.Keys.Count > 1 || !game.Map.AudioEnd.HasValue)
@@ -448,7 +448,7 @@ namespace Freeman
             float side = RhythmRoomArea.GroundCells * game.Stride;
             // In the workshop the chart origin is the floor, not the player's eyes.
             float eyes = game.Map.AudioEnd.HasValue ? game.head.position.y : pose.position.y + .05f;
-            walls.Place(clip ?? VirtualWalls(side), floorHeight, eyes, clip.HasValue ? RhythmRoomArea.CornerRadius : 0);
+            walls?.Place(clip ?? VirtualWalls(side), floorHeight, eyes, clip.HasValue ? RhythmRoomArea.CornerRadius : 0);
             if (game.TutorialPlaying || side <= .0001f)
             {
                 floor.gameObject.SetActive(false);
@@ -497,8 +497,8 @@ namespace Freeman
                 captionGroup.alpha = playing && lesson != null ? CaptionOpacity * lesson.Opacity(beat) : 0;
                 if (lesson != null) caption.text = lesson.Text;
             }
-            if (active) ranks.SetTime(seconds);
-            walls.Render(game.State, game.Judge, playing && !game.AutomaticHits && game.Feedback != "GET READY"
+            if (walls != null && active) ranks.SetTime(seconds);
+            walls?.Render(game.State, game.Judge, playing && !game.AutomaticHits && game.Feedback != "GET READY"
                 ? game.Feedback : "", seconds);
             if (game.State == SessionState.Finished && resultsPanel.activeSelf) return;
             var edges = edgeGuide != null && game.State == SessionState.Playing && lesson == null
@@ -700,7 +700,7 @@ namespace Freeman
             if (handMaterial) Object.Destroy(handMaterial);
             edgeGuide?.Dispose();
             movementGuide?.Dispose();
-            walls.Dispose();
+            walls?.Dispose();
             ranks.Dispose();
             Object.Destroy(resultBacking);
             if (prompts != null) Object.Destroy(prompts.gameObject);

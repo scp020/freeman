@@ -406,8 +406,7 @@ namespace Freeman
             if (!available) opacity = 1;
             var clear = new Color(0, 0, 0, opacity);
             if (eyeCamera && eyeCamera.backgroundColor != clear) eyeCamera.backgroundColor = clear;
-            // Both Gekkou charts skip the lobby cubemap. The animated stage
-            // on 13+ owns its own sky from the first beat until the outro.
+            // Both Gekkou charts use the animated sky from the first beat through the outro.
             sunsetSuppressed = SuppressSunset;
             sky?.SetOpacity(sunset && available && !sunsetSuppressed ? opacity : 0);
             if (atHome) grid.SetBackground(sunset && available, 1 - opacity);
