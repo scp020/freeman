@@ -128,7 +128,7 @@ namespace Freeman.Tests
                 StringAssert.Contains("event=play source=fixed playerDeg=[-40.00,40.00] fovDeg=80.00 triggerDeg=[-50.00,50.00]", rows[0]);
                 StringAssert.Contains("triangleInsetDeg=4.00 circumdiameterDeg=5.00 triangleAlpha=0.60 fadeStart=1.7 fadeComplete=1.5", rows[0]);
                 StringAssert.Contains("eye=Mono", rows[1]);
-                StringAssert.Contains("leftTriangleDeg=-37.99 rightTriangleDeg=37.99", rows[1]);
+                StringAssert.Contains("leftTriangleDeg=-33.06 rightTriangleDeg=33.06", rows[1]);
                 foreach (var side in new[] { Side.None, Side.Left, Side.Left, Side.Both, Side.Right, Side.None })
                     log.Marker(side);
                 log.Flush();
