@@ -2,9 +2,7 @@ Shader "Freeman/Gekkou Open Water"
 {
     Properties
     {
-        [Normal] _Water_Normal("Swell", 2D) = "bump" {}
-        [Normal] _Wave_Ripple_Normal("Ripples", 2D) = "bump" {}
-        _Water_Map("Foam pattern", 2D) = "black" {}
+        [NoScaleOffset][NonModifiableTextureData] _WindSlope("Wind slope (linear RG)", 2D) = "gray" {}
         _Swell_Height("Height", Float) = .12
         _Swell_Length("Length", Float) = 4.2
         _Swell_Speed("Speed", Float) = .85
@@ -31,9 +29,7 @@ Shader "Freeman/Gekkou Open Water"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Texture.hlsl"
             #include "Assets/WaterSystem/Shaders/Includes/WaterOcean.hlsl"
 
-            TEXTURE2D(_Water_Normal); SAMPLER(sampler_Water_Normal);
-            TEXTURE2D(_Wave_Ripple_Normal); SAMPLER(sampler_Wave_Ripple_Normal);
-            TEXTURE2D(_Water_Map); SAMPLER(sampler_Water_Map);
+            TEXTURE2D(_WindSlope); SAMPLER(sampler_WindSlope);
             TEXTURECUBE(_WaterSky); SAMPLER(sampler_WaterSky);
             CBUFFER_START(UnityPerMaterial)
                 float _Swell_Height, _Swell_Length, _Swell_Speed, _Swell_Choppiness;
@@ -72,7 +68,12 @@ Shader "Freeman/Gekkou Open Water"
                 o.toEye = GetCameraPositionWS() - world;
                 half3 normal = TransformObjectToWorldNormal(cross(wave.dz, wave.dx));
                 o.normalCrest = half4(normal, wave.offset.y / max(.01, _Swell_Height));
-                o.uv = p.xyxy * float4(.21,.21,.78,.78) + _Time.y * float4(.024,.009,-.017,.032);
+
+                // Advect both bands with the swell. Object-space coordinates
+                // keep the pattern attached to the stage in both eyes and LODs.
+                float2 drift = p + wave.offset.xz * .42 + wave.offset.y * float2(.19, -.23);
+                o.uv.xy = drift * .33 + _Time.y * float2(.041, .016);
+                o.uv.zw = float2(-drift.y, drift.x) * .92 + _Time.y * float2(-.043, .083);
 
                 // The sky is already a cubemap. Sample it on the mesh instead
                 // of requesting a full-screen copy or a second scene camera.
@@ -89,22 +90,22 @@ Shader "Freeman/Gekkou Open Water"
             half4 Frag(Varyings i) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
-                half2 a = UnpackNormal(SAMPLE_TEXTURE2D(_Water_Normal, sampler_Water_Normal, i.uv.xy)).xy;
-                half2 b = UnpackNormal(SAMPLE_TEXTURE2D(_Wave_Ripple_Normal, sampler_Wave_Ripple_Normal, i.uv.zw)).xy;
-                half2 ripple = .042h * a + .022h * b;
+                // One periodic, mipmapped slope field replaces both cellular
+                // normals. Rotate the short-wave slope back into the grid.
+                half2 a = SAMPLE_TEXTURE2D(_WindSlope, sampler_WindSlope, i.uv.xy).rg * 2.0h - 1.0h;
+                half2 b = SAMPLE_TEXTURE2D(_WindSlope, sampler_WindSlope, i.uv.zw).rg * 2.0h - 1.0h;
+                half2 ripple = 0.028h * a + 0.013h * half2(b.y, -b.x);
                 float3 n = normalize(float3(i.normalCrest.xyz) + float3(ripple.x, 0, ripple.y));
                 float3 v = normalize(float3(i.toEye));
                 half grazing = 1 - saturate(dot(n,v));
                 half rim = grazing * grazing;
                 half3 water = half3(.0006h,.0025h,.0055h) + i.sky * (.015h + .135h * rim * rim);
                 half3 light = _MainLightColor.rgb;
-                // A UNorm foam map can lift the mask by at most .23. Keep
-                // derivatives outside the crest branch for stable mip selection.
-                float2 foamUV = i.uv.xy + .06h * b;
-                float2 du = ddx(foamUV), dv = ddy(foamUV);
+                // Modulate foam coverage directly. Warping a foam mask with
+                // sharp normal edges used to draw dark seams across the crests.
                 UNITY_BRANCH if (i.normalCrest.w > .609h)
                 {
-                    half pattern = SAMPLE_TEXTURE2D_GRAD(_Water_Map, sampler_Water_Map, foamUV, du, dv).r;
+                    half pattern = saturate(.135h + .50h * a.x + .38h * b.y);
                     half foam = smoothstep(.84h, 1.52h, i.normalCrest.w + .23h * pattern);
                     // Compress the sun's intensity without clipping its channels separately.
                     half3 tint = light / max(1.0h, Max3(light.r, light.g, light.b));

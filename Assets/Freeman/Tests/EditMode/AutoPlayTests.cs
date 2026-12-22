@@ -655,8 +655,15 @@ namespace Freeman.Tests
                 Assert.AreEqual("Freeman/Gekkou Open Water", water.shader.name);
                 Assert.AreSame(water, tiles[1].sharedMaterial);
                 Assert.IsTrue(water.HasProperty("_Surface_Exposure"));
-                foreach (var name in new[] { "_Water_Map", "_Water_Normal", "_Wave_Ripple_Normal" })
-                    Assert.AreSame(source.GetTexture(name), water.GetTexture(name), name);
+                var slope = water.GetTexture("_WindSlope") as Texture2D;
+                Assert.IsNotNull(slope);
+                Assert.AreSame(UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Freeman/Artset/GekkouWindSlope.asset"), slope);
+                Assert.AreEqual(TextureFormat.RG16, slope.format);
+                Assert.IsFalse(slope.isDataSRGB);
+                Assert.AreEqual(TextureWrapMode.Repeat, slope.wrapMode);
+                Assert.AreEqual(FilterMode.Bilinear, slope.filterMode);
+                Assert.AreEqual(9, slope.mipmapCount);
                 foreach (var name in new[] { "_Swell_Height", "_Swell_Length", "_Swell_Speed",
                                              "_Swell_Choppiness", "_Swell_Irregularity" })
                     Assert.AreEqual(source.GetFloat(name), water.GetFloat(name), name);
