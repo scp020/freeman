@@ -666,7 +666,17 @@ namespace Freeman.Tests
                 Assert.AreEqual(TextureWrapMode.Repeat, slope.wrapMode);
                 Assert.AreEqual(FilterMode.Bilinear, slope.filterMode);
                 Assert.AreEqual(9, slope.mipmapCount);
-                foreach (var name in new[] { "_Swell_Height", "_Swell_Length", "_Swell_Speed",
+                var chop = water.GetTexture("_ChopField") as Texture2D;
+                Assert.AreSame(UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Assets/Freeman/Artset/GekkouChop.asset"), chop);
+                Assert.IsNotNull(chop);
+                Assert.AreEqual(TextureFormat.RGBA32, chop.format);
+                Assert.IsFalse(chop.isDataSRGB);
+                Assert.AreEqual(TextureWrapMode.Repeat, chop.wrapMode);
+                Assert.AreEqual(8, chop.mipmapCount);
+                foreach (var name in new[] { "_Contact_Width", "_Contact_Intensity", "_Coastal_Width",
+                                             "_Coastal_Intensity", "_Coastal_Frequency", "_Coastal_Speed",
+                                             "_Swell_Height", "_Swell_Length", "_Swell_Speed",
                                              "_Swell_Choppiness", "_Swell_Irregularity",
                                              "_Caustics_Strength", "_Caustics_Scale", "_Caustics_Speed",
                                              "_Caustics_Fade_Depth", "_Depth_Density" })
@@ -784,6 +794,55 @@ namespace Freeman.Tests
                 Capture();
                 Assert.True(water.IsKeywordEnabled("_SUBMERGED"));
                 Assert.Greater(pixels.GetPixel(128, 190).r, .16f);
+
+                // The red step is entirely above a flat surface. Only actual
+                // vertex displacement can put water in front of its top face.
+                water.SetFloat("_Swell_Height", 0);
+                water.SetFloat("_ChopScale", 0);
+                step.transform.position = new Vector3(0, -.0495f, .8f);
+                Capture();
+                var dry = pixels.GetPixels32();
+                water.SetFloat("_ChopScale", 1);
+                Capture();
+                var wet = pixels.GetPixels32();
+                Assert.Greater(Changed(dry, wet), 32, "Small waves must cross the step.");
+
+                // Isolate the two foam terms with a still, flat sea. Freeze
+                // the breaker and select a phase that reaches the shallow step.
+                water.SetFloat("_ChopScale", 0);
+                water.SetFloat("_Coastal_Speed", 0);
+                water.SetFloat("_Coastal_Intensity", 0);
+                step.transform.position = new Vector3(0, -.09f, .8f);
+                Capture();
+                var edge = pixels.GetPixels32();
+                water.SetFloat("_Contact_Intensity", 0);
+                Capture();
+                Assert.Greater(Changed(edge, pixels.GetPixels32()), 128, "Missing contact foam.");
+                step.transform.position = new Vector3(0, -.4f, .8f);
+                Capture();
+                var quiet = pixels.GetPixels32();
+                water.SetFloat("_Coastal_Intensity", .32f);
+                water.SetFloat("_Coastal_Frequency", Mathf.PI / .7f);
+                Capture();
+                Assert.Greater(Changed(quiet, pixels.GetPixels32()), 128, "Missing shallow breaker.");
+                step.transform.position = new Vector3(0, -1.4f, .8f);
+                Capture();
+                var deep = pixels.GetPixels32();
+                water.SetFloat("_Coastal_Intensity", 0);
+                Capture();
+                Assert.Zero(Changed(deep, pixels.GetPixels32()), "Breaker leaked into deep water.");
+
+                static int Changed(Color32[] a, Color32[] b)
+                {
+                    int count = 0;
+                    for (int y = 170; y < 210; y++)
+                        for (int x = 88; x < 168; x++)
+                        {
+                            int index = y * 256 + x;
+                            if (Mathf.Abs(a[index].g - b[index].g) > 4) count++;
+                        }
+                    return count;
+                }
             }
             finally
             {
