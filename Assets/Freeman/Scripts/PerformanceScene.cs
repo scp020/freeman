@@ -60,7 +60,10 @@ namespace Freeman
                 return;
             }
 
-            if (Busy()) waitingForSlot = true;
+            // Creating primitives or synchronously resolving a material can drain
+            // Unity's in-flight scene load. Finish the mobile stage first. Its
+            // first call to AdvancePreparation starts the additive load.
+            if (game.MobilePresentation || Busy()) waitingForSlot = true;
             else BeginLoad();
         }
 
