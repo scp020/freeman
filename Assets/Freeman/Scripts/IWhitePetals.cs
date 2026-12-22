@@ -9,6 +9,8 @@ namespace Freeman
         float BakedDuration { get; }
         int NearCount { get; }
         int FarCount { get; }
+        void PrepareMesh();
+        void ReleaseMesh();
         void SetTime(double seconds);
         void ResumePlayback();
         void SetLOD(bool enabled, Transform viewer = null);

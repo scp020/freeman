@@ -22,6 +22,7 @@ namespace Freeman
         internal Camera GameplayCamera => foreground;
         int originalMask;
         bool mobileGekkou, originalShadows, originalOcclusion;
+        internal bool MobileGekkou => mobileGekkou;
         internal bool UsePostProcessing => !mobileGekkou;
         VolumeFrameworkUpdateMode? originalVolumes;
         float[] originalDistances;

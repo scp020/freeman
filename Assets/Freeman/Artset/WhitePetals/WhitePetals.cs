@@ -174,7 +174,20 @@ namespace Freeman
 
         public void Simulate(float seconds)
         {
-            if (!isActiveAndEnabled) return;
+            if (isActiveAndEnabled) UpdateMesh(seconds);
+        }
+
+        // Prepare the baked emitter without enabling its scene or advancing
+        // its local clock. OnEnable still samples the actual animated pose.
+        void IWhitePetals.PrepareMesh()
+        {
+            if (!mesh && enabled && TryClip(out _)) UpdateMesh(0);
+        }
+
+        void IWhitePetals.ReleaseMesh() => Release();
+
+        void UpdateMesh(float seconds)
+        {
             int capacity = Mathf.Clamp(count, 1, 2048);
             float3 box = math.max((float3)volume, .1f);
             bool baked = TryClip(out var clip);

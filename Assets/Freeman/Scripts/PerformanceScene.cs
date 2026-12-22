@@ -150,6 +150,14 @@ namespace Freeman
             foreach (var step in view.PrepareSteps(root, game.MobilePresentation)) yield return step;
             systems = root.GetComponentsInChildren<ParticleSystem>(true);
             petals = root.GetComponentsInChildren<IWhitePetals>(true);
+            if (view.MobileGekkou)
+            {
+                foreach (var effect in petals)
+                {
+                    effect.PrepareMesh();
+                    yield return 0;
+                }
+            }
             yield return 0;
             var stills = preview && !view.UsePostProcessing ? preview.StillIntervals(clips[0]) : null;
             performance = new ChartPerformance(root.gameObject, animator, clips[0], stills);
@@ -236,6 +244,9 @@ namespace Freeman
             setup = null;
             waitingForSlot = false;
             systems = null;
+            // Inactive emitters may never receive OnDisable on an early exit.
+            if (petals != null && view.MobileGekkou)
+                foreach (var effect in petals) effect.ReleaseMesh();
             petals = null;
             root = null;
             view.Release();
