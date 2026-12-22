@@ -170,7 +170,11 @@ Shader "Freeman/Gekkou Open Water"
                 // SV_POSITION.w has backend-specific conventions in fragment
                 // shaders. Compare the water and the receiver in eye metres.
                 float eye = LinearEyeDepth(i.positionCS.z, _ZBufferParams);
-                float2 uv = UnityStereoTransformScreenSpaceTex(GetNormalizedScreenSpaceUV(i.positionCS));
+                // GekkouWaterPass draws the bed with the same per-eye view and
+                // projection as the surface. Use its raster coordinates directly.
+                // URP's screen-texture helper flips Y on a direct Vulkan eye,
+                // mirroring the bed while the visible stone stays in place.
+                float2 uv = i.positionCS.xy * rcp(GetScaledScreenParams().xy);
                 // Check the undistorted ray first. A dry foreground edge must
                 // not slide across the waterline as waves pass through it.
                 float bedZ = SAMPLE_TEXTURE2D_X_LOD(_GekkouBedDepth, sampler_PointClamp, uv, 0).r;

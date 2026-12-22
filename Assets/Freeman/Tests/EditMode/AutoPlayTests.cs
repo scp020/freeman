@@ -774,9 +774,23 @@ namespace Freeman.Tests
                 Assert.True(water.IsKeywordEnabled("_SUBMERGED"));
                 Assert.IsEmpty(data.cameraStack);
                 Assert.False(data.requiresDepthTexture || data.requiresColorTexture);
+                // Offscreen cameras normally hide the direct-eye Y flip on Metal
+                // and Vulkan. Exercise both URP conventions with the exact same
+                // bed and water projection, without changing global shader state.
+                var bias = new MaterialPropertyBlock();
+                void CheckReceiver(Vector4 scaleBias)
+                {
+                    bias.SetVector("_ScaleBiasRt", scaleBias);
+                    surface.SetPropertyBlock(bias);
+                    Capture();
+                    float upper = pixels.GetPixel(128, 190).r;
+                    float lower = pixels.GetPixel(128, 66).r;
+                    Assert.Greater(upper, lower + .16f, $"Step mirrored across the water ({scaleBias}).");
+                }
+                CheckReceiver(new Vector4(1, 0, 1, 1));
+                CheckReceiver(new Vector4(-1, 1, -1, 1));
+                surface.SetPropertyBlock(null);
                 var lit = pixels.GetPixels32();
-                // The receiver is in the upper half. Catch an upside-down or stale RT.
-                Assert.Greater(pixels.GetPixel(128, 190).r, pixels.GetPixel(128, 66).r + .16f);
                 water.SetFloat("_Caustics_Strength", 0);
                 Capture();
                 var unlit = pixels.GetPixels32();
