@@ -90,36 +90,45 @@ namespace Freeman
             }
             if (mobileGekkou)
             {
-                // Keep the last mesh on screen until the entire road section is
-                // culled. Otherwise a sign and its pole have different cutoffs.
-                var road = root.Find("Scene/Part1/Grounds");
-                if (road)
-                    foreach (var group in road.GetComponentsInChildren<LODGroup>(true))
+                // Keep the last mesh for the whole street, including sign plates,
+                // railings and the steps behind the buildings.
+                foreach (var path in new[] { "Scene/Part1/Grounds", "Scene/Part2" })
+                {
+                    var part = root.Find(path);
+                    if (!part) continue;
+                    foreach (var group in part.GetComponentsInChildren<LODGroup>(true))
                     {
-                        KeepRoadSilhouette(group);
+                        KeepSilhouette(group);
                         if (++visited % 16 == 0) yield return 0;
                     }
+                }
 
                 street = root.Find("Scene/Part2/building");
                 foreach (var step in BatchStreet(street)) yield return step;
             }
         }
 
-        static void KeepRoadSilhouette(LODGroup group)
+        static void KeepSilhouette(LODGroup group)
         {
             var levels = group.GetLODs();
-            if (levels.Length == 0) return;
-            // The imported poles have adjacent 9% thresholds. SetLODs
-            // requires strictly decreasing heights. Keep every mesh assigned.
-            for (int i = 1; i < levels.Length - 1; i++)
-                if (levels[i].screenRelativeTransitionHeight >= levels[i - 1].screenRelativeTransitionHeight)
-                    levels[i].screenRelativeTransitionHeight = levels[i - 1].screenRelativeTransitionHeight - .0001f;
-            levels[levels.Length - 1].screenRelativeTransitionHeight = 0f;
+            int last = levels.Length - 1;
+            if (last < 0 || levels[last].screenRelativeTransitionHeight == 0) return;
+            // Some imported groups begin at 100% or contain equal thresholds.
+            // Unity requires descending heights with room for the final zero.
+            float ceiling = 1f;
+            for (int i = 0; i < last; i++)
+            {
+                float height = Mathf.Clamp(levels[i].screenRelativeTransitionHeight,
+                    (last - i) * .0001f, ceiling - .0001f);
+                levels[i].screenRelativeTransitionHeight = height;
+                ceiling = height;
+            }
+            levels[last].screenRelativeTransitionHeight = 0f;
             group.SetLODs(levels);
         }
 
         // The building subtree moves as a unit. Keep each lightmap and
-        // outline layer separate, with street sections for distance culling.
+        // outline layer separate, with local bounds for frustum culling.
         IEnumerable<int> BatchStreet(Transform street)
         {
             if (!street) yield break;
@@ -364,9 +373,10 @@ namespace Freeman
                 data.renderShadows = false;
                 originalDistances = eye.layerCullDistances;
                 var distances = (float[])originalDistances.Clone();
-                // Gameplay layers keep their original distances.
-                distances[Scenery] = 24;
-                distances[RomeOutline] = 32;
+                // The two layers share facades. A short, camera-aligned
+                // cutoff made roofs and windows pop independently on turns.
+                // Zero uses the original far plane, including under load.
+                distances[Scenery] = distances[RomeOutline] = 0;
                 eye.layerCullDistances = distances;
             }
             if (clearDepth)

@@ -903,24 +903,18 @@ namespace Freeman.Tests
 
             var sections = groups.Select(g => g.transform.parent).Distinct()
                 .OrderBy(t => Vector3.Distance(eye.transform.position, t.position)).ToArray();
-            Assert.GreaterOrEqual(sections.Length, 3);
+            Assert.AreEqual(5, sections.Length);
+            Assert.Greater(Vector3.Distance(eye.transform.position, sections.Last().position), 50);
             eye.transform.GetPositionAndRotation(out var position, out var rotation);
             for (int i = 0; i < 180; ++i)
             {
                 eye.transform.rotation = Quaternion.Euler(0, i * 2, 0);
                 opening.Advance(1f / 30);
-                Assert.IsTrue(sections[1].gameObject.activeInHierarchy);
-                Assert.IsFalse(sections[2].gameObject.activeSelf);
+                foreach (var section in sections)
+                    Assert.IsTrue(section.gameObject.activeInHierarchy, section.name);
             }
             Assert.Zero(eye.layerCullDistances[25]);
-
-            // Cross the section boundary, then oscillate inside the dead band.
-            foreach (var (meters, visible) in new[] { (25, false), (22, false), (19, true), (22, true) })
-            {
-                eye.transform.position = sections[1].position + Vector3.back * meters;
-                opening.Advance(1f / 30);
-                Assert.AreEqual(visible, sections[1].gameObject.activeSelf);
-            }
+            Assert.Zero(eye.layerCullDistances[24]);
             eye.transform.SetPositionAndRotation(position, rotation);
         }
 
@@ -961,9 +955,19 @@ namespace Freeman.Tests
                 Assert.IsNotNull(budget);
                 for (int i = 0; i < 180; ++i) budget.Advance(1f / 30);
                 Assert.AreSame(renderer, data.scriptableRenderer);
+                if (play == 0)
+                {
+                    Assert.True(budget.DrawOutline, "Load changes must not toggle facade outlines.");
+                    var part = SceneManager.GetSceneByPath(scenePath).GetRootGameObjects()
+                        .Single(o => o.name == "GekkouPerformance").transform.Find("Scene/Part2");
+                    var groups = part.GetComponentsInChildren<LODGroup>(true);
+                    Assert.IsNotEmpty(groups);
+                    foreach (var group in groups)
+                        Assert.Zero(group.GetLODs().Last().screenRelativeTransitionHeight, group.name);
+                }
                 Assert.IsEmpty(data.cameraStack);
-                Assert.AreEqual(32, eye.layerCullDistances[24]);
-                Assert.AreEqual(24, eye.layerCullDistances[25]);
+                Assert.Zero(eye.layerCullDistances[24]);
+                Assert.Zero(eye.layerCullDistances[25]);
                 Assert.AreEqual(1, eye.GetComponentsInChildren<MeshRenderer>()
                     .Count(m => m.name == "Gekkou gameplay depth"));
                 Assert.AreEqual(initialScenes + 1, SceneManager.sceneCount);
@@ -988,7 +992,7 @@ namespace Freeman.Tests
         }
 
         [UnityTest]
-        public IEnumerator MobileGekkouLimitsTheSetAndRestoresTheCameraAfterReplay()
+        public IEnumerator MobileGekkouUsesTheFarPlaneAndRestoresTheCameraAfterReplay()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return new EnterPlayMode();
@@ -998,6 +1002,7 @@ namespace Freeman.Tests
             eye.cullingMask = 1;
             var distances = new float[32];
             distances[0] = 72;
+            distances[24] = 35;
             distances[25] = 50;
             eye.useOcclusionCulling = true;
             var updateMode = eye.GetVolumeFrameworkUpdateMode();
@@ -1012,8 +1017,8 @@ namespace Freeman.Tests
                 Assert.False(view.UsePostProcessing);
                 Assert.False(eye.useOcclusionCulling);
                 Assert.False(data.renderShadows);
-                Assert.AreEqual(24, eye.layerCullDistances[25]);
-                Assert.AreEqual(32, eye.layerCullDistances[24]);
+                Assert.Zero(eye.layerCullDistances[25]);
+                Assert.Zero(eye.layerCullDistances[24]);
                 Assert.AreEqual(72, eye.layerCullDistances[0]);
                 Assert.AreEqual(1 | (1 << 24) | (1 << 25), eye.cullingMask);
                 Assert.IsEmpty(data.cameraStack);

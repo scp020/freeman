@@ -53,15 +53,9 @@ namespace Freeman
         readonly BackgroundLoad load;
         readonly Camera eye;
         readonly UniversalAdditionalCameraData data;
-        readonly float[] distances;
-        readonly float farSet, farStreet;
         readonly int renderer = -1;
-        readonly RenderObjects streetPass;
-        bool suppressed;
         readonly int scene;
-        readonly Transform street, road;
-        readonly List<Transform> roadSections = new(5);
-        bool showingRoad;
+        readonly Transform street;
         readonly XRDisplaySubsystem display;
         float hz = 90, nextRefresh;
         int level;
@@ -69,7 +63,7 @@ namespace Freeman
 
         internal static GekkouBudget For(Camera camera) => active?.eye == camera ? active : null;
         public static int PetalLevel(int sceneHandle) => active != null && active.scene == sceneHandle ? active.level : 0;
-        internal bool DrawOutline => level < 4 && street && street.gameObject.activeInHierarchy;
+        internal bool DrawOutline => street && street.gameObject.activeInHierarchy;
         internal float Scale => level == 5 ? .68f : .82f;
 
         // A stopped or not-yet-started XR session can report stereoEnabled=false.
@@ -82,34 +76,14 @@ namespace Freeman
             data = eye.GetComponent<UniversalAdditionalCameraData>();
             scene = root.gameObject.scene.handle;
             street = root.Find("Scene/Part2/building");
-            road = root.Find("Scene/Part1/Grounds");
-            if (road)
-            {
-                foreach (var group in road.GetComponentsInChildren<LODGroup>(true))
-                {
-                    // Each Ground container moves with its animated rt pivot.
-                    // Leave the pivots and their nested section timing intact.
-                    var section = group.transform.parent;
-                    if (section && section != road && section.gameObject.activeSelf && !roadSections.Contains(section))
-                        roadSections.Add(section);
-                }
-            }
             var displays = new List<XRDisplaySubsystem>();
             SubsystemManager.GetSubsystems(displays);
             foreach (var item in displays) if (item.running) { display = item; break; }
-            if (road || MonoOutput)
-            {
-                distances = eye.layerCullDistances;
-                farSet = distances[25];
-                farStreet = distances[24];
-            }
             var asset = UniversalRenderPipeline.asset;
             if (data && asset && data.scriptableRenderer == asset.scriptableRenderer &&
                 GraphicsSettings.GetRenderPipelineSettings<RenderGraphSettings>() is { enableRenderCompatibilityMode: false })
             {
                 var list = asset.rendererDataList;
-                foreach (var item in list[0].rendererFeatures)
-                    if (item is RenderObjects pass && pass.name == "Part2 Building Outline") streetPass = pass;
                 if (MonoOutput)
                 {
                     for (int i = 1; i < list.Length; i++)
@@ -119,39 +93,13 @@ namespace Freeman
             }
             load = new BackgroundLoad(renderer >= 0);
             active = this;
-            UpdateRoad();
 #if UNITY_ANDROID && !UNITY_EDITOR
             Debug.Log($"[Freeman][Gekkou] begin frame={Time.frameCount} monoComposite={load.AllowScale} stereo={eye.stereoEnabled}");
 #endif
         }
 
-        // The player's view rotates independently of the stage. A camera-
-        // aligned layer plane can slice through rails and sign assemblies.
-        // Cull whole 14 m sections by head position, with a 4 m dead band.
-        void UpdateRoad()
-        {
-            bool visible = road && road.gameObject.activeInHierarchy;
-            if (visible != showingRoad)
-            {
-                showingRoad = visible;
-                ApplyDistances();
-            }
-            if (!visible || farSet <= 0f) return;
-            var center = eye.transform.position;
-            foreach (var section in roadSections)
-            {
-                bool drawn = section.gameObject.activeSelf;
-                // Keep the existing 24 m budget, measured at each section
-                // pivot instead of at each renderer along the gaze direction.
-                float range = drawn ? farSet : Mathf.Max(0f, farSet - 4f);
-                bool keep = (section.position - center).sqrMagnitude <= range * range;
-                if (drawn != keep) section.gameObject.SetActive(keep);
-            }
-        }
-
         internal void Advance(float seconds)
         {
-            UpdateRoad();
             if (Time.unscaledTime >= nextRefresh)
             {
                 nextRefresh = Time.unscaledTime + 2;
@@ -166,62 +114,17 @@ namespace Freeman
             // clear together for the entire song. Only the set's cost may change.
             bool usePass = next >= 3 && load.AllowScale && MonoOutput;
             if (next == level && scaled == usePass) return;
-            if (level >= 4 && !scaled)
-            {
-                RenderPipelineManager.beginCameraRendering -= ReduceOutline;
-                RenderPipelineManager.endCameraRendering -= RestoreOutline;
-                RestoreOutline(default, eye);
-            }
             level = next;
 #if UNITY_ANDROID && !UNITY_EDITOR
             Debug.Log($"[Freeman][Gekkou] frame={Time.frameCount} level={next} composite={usePass}");
 #endif
-            if (level >= 4 && !usePass)
-            {
-                RenderPipelineManager.beginCameraRendering += ReduceOutline;
-                RenderPipelineManager.endCameraRendering += RestoreOutline;
-            }
-            ApplyDistances();
             if (scaled == usePass) return;
             scaled = usePass;
             if (data) data.SetRenderer(usePass ? renderer : -1);
         }
 
-        void ApplyDistances()
-        {
-            if (!eye || distances == null) return;
-            bool trim = level >= 1 && MonoOutput;
-            // Zero uses the camera far plane. All other acts retain their
-            // original XR cutoffs and the optional mono load reduction.
-            float scenery = trim ? Mathf.Min(farSet, 22) : farSet;
-            distances[25] = showingRoad ? 0f : scenery;
-            distances[24] = trim ? Mathf.Min(farStreet, 28) : farStreet;
-            eye.layerCullDistances = distances;
-        }
-
-        void ReduceOutline(ScriptableRenderContext _, Camera camera)
-        {
-            if (camera != eye || !streetPass || !streetPass.isActive) return;
-            streetPass.SetActive(false);
-            suppressed = true;
-        }
-
-        void RestoreOutline(ScriptableRenderContext _, Camera camera)
-        {
-            if (camera != eye || !suppressed) return;
-            if (streetPass) streetPass.SetActive(true);
-            suppressed = false;
-        }
-
         public void Dispose()
         {
-            if (showingRoad)
-            {
-                showingRoad = false;
-                ApplyDistances();
-            }
-            foreach (var section in roadSections)
-                if (section && !section.gameObject.activeSelf) section.gameObject.SetActive(true);
             SetLevel(0);
             if (active == this) active = null;
         }
