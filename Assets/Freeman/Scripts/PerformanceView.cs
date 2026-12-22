@@ -27,6 +27,8 @@ namespace Freeman
         float[] originalDistances;
         readonly HashSet<Mesh> streetMeshes = new();
         Material openSea, reflectedSky;
+        GekkouWaterPass waterPass;
+        UniversalAdditionalCameraData eyeData;
         float skyExposure;
         Camera activeEye;
         Color originalBackground;
@@ -218,11 +220,19 @@ namespace Freeman
                         openSea.CopyMatchingPropertiesFromMaterial(source);
                     }
                 }
-                if (openSea) surface.sharedMaterial = openSea;
+                if (openSea)
+                {
+                    surface.sharedMaterial = openSea;
+                    waterPass ??= new GekkouWaterPass(Scenery, openSea);
+                    waterPass.AddSurface(surface);
+                    // The pass captures only scenery. Never request full eye copies.
+                    if (surface.GetComponent("WaterSurfaceCameraInputs") is Behaviour copies)
+                        copies.enabled = false;
+                    return;
+                }
             }
 
-            // No bottom or coastline in the open sea. Retain the depth tint
-            // and the animated swell, normals, foam and highlights.
+            // Preserve the existing imported-material fallback and overlay path.
             var properties = new MaterialPropertyBlock();
             surface.GetPropertyBlock(properties);
             properties.SetFloat("_Enable_Refraction", 0);
@@ -274,6 +284,7 @@ namespace Freeman
             streetMeshes.Clear();
             if (clearDepth) Object.Destroy(clearDepth);
             clearDepth = null;
+            waterPass = null;
             if (openSea) Object.Destroy(openSea);
             openSea = reflectedSky = null;
         }
@@ -300,6 +311,7 @@ namespace Freeman
         void BeginSetCamera(ScriptableRenderContext context, Camera camera)
         {
             if (camera != activeEye) return;
+            waterPass?.Prepare(camera, eyeData);
             if (inkPass) inkPass.SetActive(false);
             if (streetPass && street && !street.gameObject.activeInHierarchy) streetPass.SetActive(false);
         }
@@ -318,6 +330,7 @@ namespace Freeman
             if (mobileGekkou)
             {
                 activeEye = eye;
+                eyeData = data;
                 if (UniversalRenderPipeline.asset)
                 {
                     foreach (var renderer in UniversalRenderPipeline.asset.rendererDataList)
@@ -397,6 +410,7 @@ namespace Freeman
                 EndSetCamera(default, activeEye);
                 inkPass = streetPass = null;
                 activeEye = null;
+                eyeData = null;
                 if (eye)
                 {
                     eye.layerCullDistances = originalDistances;

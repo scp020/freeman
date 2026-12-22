@@ -655,6 +655,8 @@ namespace Freeman.Tests
                 Assert.AreEqual("Freeman/Gekkou Open Water", water.shader.name);
                 Assert.AreSame(water, tiles[1].sharedMaterial);
                 Assert.IsTrue(water.HasProperty("_Surface_Exposure"));
+                Assert.AreSame(source.GetTexture("_Caustics_Atlas"), water.GetTexture("_Caustics_Atlas"));
+                Assert.Less(water.renderQueue, (int)UnityEngine.Rendering.RenderQueue.Geometry);
                 var slope = water.GetTexture("_WindSlope") as Texture2D;
                 Assert.IsNotNull(slope);
                 Assert.AreSame(UnityEditor.AssetDatabase.LoadAssetAtPath<Texture2D>(
@@ -665,7 +667,9 @@ namespace Freeman.Tests
                 Assert.AreEqual(FilterMode.Bilinear, slope.filterMode);
                 Assert.AreEqual(9, slope.mipmapCount);
                 foreach (var name in new[] { "_Swell_Height", "_Swell_Length", "_Swell_Speed",
-                                             "_Swell_Choppiness", "_Swell_Irregularity" })
+                                             "_Swell_Choppiness", "_Swell_Irregularity",
+                                             "_Caustics_Strength", "_Caustics_Scale", "_Caustics_Speed",
+                                             "_Caustics_Fade_Depth", "_Depth_Density" })
                     Assert.AreEqual(source.GetFloat(name), water.GetFloat(name), name);
                 foreach (var tile in tiles)
                     Assert.IsFalse(((Behaviour)tile.GetComponent("WaterSurfaceCameraInputs")).enabled);
@@ -704,6 +708,94 @@ namespace Freeman.Tests
                 view.Release();
                 Object.Destroy(eye.gameObject);
                 Object.Destroy(dusk);
+                Object.Destroy(root);
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator MobileGekkouTransmitsSubmergedSceneryWithoutCopyingTheEye()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Requires a graphics device.");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var root = new GameObject("GekkouPerformance");
+            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/WaterSystem/Prefabs/Water_Realistic_192m.prefab");
+            var surface = Object.Instantiate(prefab, root.transform).GetComponent<MeshRenderer>();
+            var step = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            step.transform.SetParent(root.transform);
+            step.transform.position = new Vector3(0, -.65f, .8f);
+            step.transform.localScale = new Vector3(2, .1f, .95f);
+            var stone = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            stone.SetColor("_BaseColor", new Color(.44f, 0, 0));
+            step.GetComponent<MeshRenderer>().sharedMaterial = stone;
+            var eye = new GameObject("Eye").AddComponent<Camera>();
+            eye.enabled = false;
+            eye.transform.SetPositionAndRotation(Vector3.up * 2, Quaternion.Euler(90, 0, 0));
+            eye.clearFlags = CameraClearFlags.SolidColor;
+            eye.backgroundColor = Color.black;
+            eye.fieldOfView = 65;
+            eye.nearClipPlane = .05f;
+            var data = eye.GetUniversalAdditionalCameraData();
+            data.requiresColorOption = data.requiresDepthOption = CameraOverrideOption.Off;
+            var target = new RenderTexture(256, 256, 24);
+            var pixels = new Texture2D(256, 256, TextureFormat.RGB24, false);
+            var previous = RenderTexture.active;
+            var view = new PerformanceView();
+            void Capture()
+            {
+                eye.Render();
+                RenderTexture.active = target;
+                pixels.ReadPixels(new Rect(0, 0, 256, 256), 0, 0, false);
+                RenderTexture.active = previous;
+            }
+            try
+            {
+                eye.targetTexture = target;
+                view.Prepare(root.transform, true);
+                Assert.True(view.Show(eye, data));
+                var water = surface.sharedMaterial;
+                var strength = water.GetFloat("_Caustics_Strength");
+                Assert.Greater(strength, 0);
+                Assert.IsNotNull(water.GetTexture("_Caustics_Atlas"));
+                Capture();
+                Assert.True(water.IsKeywordEnabled("_SUBMERGED"));
+                Assert.IsEmpty(data.cameraStack);
+                Assert.False(data.requiresDepthTexture || data.requiresColorTexture);
+                var lit = pixels.GetPixels32();
+                // The receiver is in the upper half. Catch an upside-down or stale RT.
+                Assert.Greater(pixels.GetPixel(128, 190).r, pixels.GetPixel(128, 66).r + .16f);
+                water.SetFloat("_Caustics_Strength", 0);
+                Capture();
+                var unlit = pixels.GetPixels32();
+                int brighter = 0;
+                for (int y = 170; y < 210; y++)
+                    for (int x = 88; x < 168; x++)
+                        if (lit[y*256+x].r > unlit[y*256+x].r + 2) brighter++;
+                Assert.Greater(brighter, 32, "Moving light should fall on the submerged step.");
+                water.SetFloat("_Caustics_Strength", strength);
+                step.SetActive(false);
+                Capture();
+                Assert.False(water.IsKeywordEnabled("_SUBMERGED"));
+                Assert.Less(pixels.GetPixel(128, 190).r, .16f);
+                step.SetActive(true);
+                Capture();
+                Assert.True(water.IsKeywordEnabled("_SUBMERGED"));
+                Assert.Greater(pixels.GetPixel(128, 190).r, .16f);
+            }
+            finally
+            {
+                view.Hide(eye, data);
+                view.Release();
+                eye.targetTexture = null;
+                RenderTexture.active = previous;
+                target.Release();
+                Object.Destroy(target);
+                Object.Destroy(pixels);
+                Object.Destroy(stone);
+                Object.Destroy(eye.gameObject);
                 Object.Destroy(root);
             }
             yield return new ExitPlayMode();
