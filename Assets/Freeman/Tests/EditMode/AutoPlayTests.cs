@@ -905,6 +905,7 @@ namespace Freeman.Tests
                 .OrderBy(t => Vector3.Distance(eye.transform.position, t.position)).ToArray();
             Assert.AreEqual(5, sections.Length);
             Assert.Greater(Vector3.Distance(eye.transform.position, sections.Last().position), 50);
+            Assert.AreEqual(1.66f * 1.85f, road.parent.Find("Directional Light").GetComponent<Light>().intensity, .001f);
             eye.transform.GetPositionAndRotation(out var position, out var rotation);
             for (int i = 0; i < 180; ++i)
             {

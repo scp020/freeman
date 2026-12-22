@@ -90,6 +90,11 @@ namespace Freeman
             }
             if (mobileGekkou)
             {
+                // Lift the unanimated opening key on the scene instance only.
+                // The lobby and later acts use different directional lights.
+                var sun = root.Find("Scene/Part1/Directional Light");
+                if (sun && sun.TryGetComponent<Light>(out var key)) key.intensity *= 1.85f;
+
                 // Keep the last mesh for the whole street, including sign plates,
                 // railings and the steps behind the buildings.
                 foreach (var path in new[] { "Scene/Part1/Grounds", "Scene/Part2" })
