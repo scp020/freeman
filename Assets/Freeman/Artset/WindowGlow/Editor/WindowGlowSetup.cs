@@ -14,10 +14,10 @@ namespace Freeman.EditorTools
         private const string MaterialPath = Root + "/M_WindowGlow_HDR.mat";
         private const string ScenePath = "Assets/Freeman/Resources/FreemanSongs/Gekkou/Gekkou_Env.unity";
 
+        // The 04_13 "Window" meshes are hinged outer shutters. Only the
+        // recessed 05_07 inserts should emit, including on the copied prefabs.
         private static readonly string[] WindowPrefabNames =
         {
-            "sm_Elevation_04_13_Window_01",
-            "sm_Elevation_04_13_Window_02",
             "sm_Elevation_05_07_Window_01",
             "sm_Elevation_05_07_Window_02"
         };

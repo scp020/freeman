@@ -781,6 +781,21 @@ namespace Freeman.Tests
             yield return new ExitPlayMode();
         }
 
+        static void VerifyStreetWindows(string scenePath)
+        {
+            var street = SceneManager.GetSceneByPath(scenePath).GetRootGameObjects()
+                .Single(o => o.name == "GekkouPerformance").transform.Find("Scene/Part2/building");
+            var renderers = street.GetComponentsInChildren<MeshRenderer>(true);
+            var shutters = renderers.Where(r => r.name.StartsWith("sm_Elevation_04_13_Window_")).ToArray();
+            var inserts = renderers.Where(r => r.name.StartsWith("sm_Elevation_05_07_Window_")).ToArray();
+            Assert.IsNotEmpty(shutters);
+            Assert.IsNotEmpty(inserts);
+            foreach (var shutter in shutters)
+                Assert.AreEqual("mi_Elevation_04_12", shutter.sharedMaterial.name, shutter.name);
+            foreach (var insert in inserts)
+                Assert.AreEqual("Freeman/Window Glow HDR URP", insert.sharedMaterial.shader.name, insert.name);
+        }
+
         static void VerifyOpeningRoad(RhythmGame game, Camera eye, string scenePath)
         {
             game.RecordingFrameSeconds = 5.1d;
@@ -847,6 +862,7 @@ namespace Freeman.Tests
                 CollectionAssert.AreEqual(distances, eye.layerCullDistances);
                 yield return WaitForEnvironment(game);
                 VerifyOpeningRoad(game, eye, scenePath);
+                VerifyStreetWindows(scenePath);
                 game.RecordingFrameSeconds = play == 0 ? 72d : 109d;
                 game.SendMessage("LateUpdate");
                 var budget = GekkouBudget.For(eye);
