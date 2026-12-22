@@ -278,6 +278,19 @@ namespace Freeman.Tests
             yield return WaitForEnvironment(game);
             Assert.IsFalse(entry.gameObject.activeInHierarchy);
             var field = game.transform.Find("Freeman Playfield (Runtime)");
+            // Rewinding before the first cue must close the old window,
+            // including heads that were visible before the seek.
+            var stage = (RhythmStage)typeof(RhythmGame).GetField("stage", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(game);
+            var first = game.Map.Notes[0];
+            var headNote = field.Find(first.RightHand ? "Note 0 R" : "Note 0 L").gameObject;
+            double entrySeconds = game.Map.BeatToSeconds(first.Beat) - game.NoteApproachSeconds * .5;
+            stage.Render(default, default, entrySeconds);
+            Assert.True(headNote.activeSelf);
+            stage.Render(default, default, entrySeconds - 2 * game.NoteApproachSeconds);
+            Assert.False(headNote.activeSelf);
+            stage.Render(default, default, entrySeconds);
+            Assert.True(headNote.activeSelf);
+
             var facing = field.rotation;
             var start = field.position;
             foreach (double beat in new[] { 0d, 16, 17, 34, 41 })
@@ -605,6 +618,224 @@ namespace Freeman.Tests
         }
 
         [UnityTest]
+        public IEnumerator MobileGekkouSharesTheAnimatedOceanAndFollowsSkyChanges()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var originalSky = RenderSettings.skybox;
+            var root = new GameObject("GekkouPerformance");
+            root.SetActive(false);
+            var ocean = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/WaterSystem/Prefabs/Water_Realistic_192m.prefab");
+            var tiles = Object.Instantiate(ocean, root.transform).GetComponentsInChildren<MeshRenderer>(true);
+            Assert.AreEqual(2, tiles.Length);
+            var source = tiles[0].sharedMaterial;
+            var clip = Resources.Load<AnimationClip>("FreemanSongs/Gekkou/GekkouTimeline");
+            var skies = clip.events.Where(e => e.functionName == "SetSkybox" && e.time >= 94)
+                .Select(e => (Material)e.objectReferenceParameter).Take(2).ToArray();
+            var dusk = new Material(skies[1]);
+            var eye = new GameObject("Water eye").AddComponent<Camera>();
+            eye.enabled = false;
+            eye.clearFlags = CameraClearFlags.Skybox;
+            eye.backgroundColor = Color.cyan;
+            var data = eye.GetUniversalAdditionalCameraData();
+            var view = new PerformanceView();
+            try
+            {
+                view.Prepare(root.transform, true);
+                Assert.True(view.Show(eye, data));
+                foreach (var cue in clip.events.Where(e => e.functionName == "SetSkybox" && e.time < 50))
+                {
+                    RenderSettings.skybox = (Material)cue.objectReferenceParameter;
+                    view.SyncWaterSky();
+                    Assert.AreEqual(CameraClearFlags.SolidColor, eye.clearFlags);
+                    Assert.AreEqual(cue.time == 0 ? Color.white : Color.black, eye.backgroundColor);
+                }
+                var water = tiles[0].sharedMaterial;
+                Assert.AreEqual("Freeman/Gekkou Open Water", water.shader.name);
+                Assert.AreSame(water, tiles[1].sharedMaterial);
+                Assert.IsTrue(water.HasProperty("_Surface_Exposure"));
+                foreach (var name in new[] { "_Water_Map", "_Water_Normal", "_Wave_Ripple_Normal" })
+                    Assert.AreSame(source.GetTexture(name), water.GetTexture(name), name);
+                foreach (var name in new[] { "_Swell_Height", "_Swell_Length", "_Swell_Speed",
+                                             "_Swell_Choppiness", "_Swell_Irregularity" })
+                    Assert.AreEqual(source.GetFloat(name), water.GetFloat(name), name);
+                foreach (var tile in tiles)
+                    Assert.IsFalse(((Behaviour)tile.GetComponent("WaterSurfaceCameraInputs")).enabled);
+                foreach (var sky in new[] { skies[0], dusk })
+                {
+                    RenderSettings.skybox = sky;
+                    view.SyncWaterSky();
+                    Assert.AreEqual(CameraClearFlags.Skybox, eye.clearFlags);
+                    Assert.AreSame(sky.GetTexture("_Tex"), water.GetTexture("_WaterSky"));
+                    var parameters = water.GetVector("_SkyParams");
+                    float angle = sky.GetFloat("_Rotation") * Mathf.Deg2Rad;
+                    Assert.AreEqual(Mathf.Cos(angle), parameters.x, .0001f);
+                    Assert.AreEqual(Mathf.Sin(angle), parameters.y, .0001f);
+                    Assert.AreEqual(sky.GetFloat("_Exposure"), parameters.z, .0001f);
+                }
+                dusk.SetFloat("_Exposure", 0);
+                view.SyncWaterSky();
+                Assert.Zero(water.GetVector("_SkyParams").z);
+                Assert.AreEqual(CameraClearFlags.SolidColor, eye.clearFlags);
+                Assert.AreEqual(Color.black, eye.backgroundColor);
+                dusk.SetFloat("_Exposure", .01f);
+                view.SyncWaterSky();
+                Assert.AreEqual(CameraClearFlags.Skybox, eye.clearFlags);
+                Assert.AreEqual(Color.cyan, eye.backgroundColor);
+                dusk.SetFloat("_Exposure", 0);
+                view.SyncWaterSky();
+                view.Hide(eye, data);
+                Assert.AreEqual(CameraClearFlags.Skybox, eye.clearFlags);
+                Assert.AreEqual(Color.cyan, eye.backgroundColor);
+                Assert.AreEqual("Water System/SG_Water_Plane", source.shader.name);
+            }
+            finally
+            {
+                RenderSettings.skybox = originalSky;
+                view.Hide(eye, data);
+                view.Release();
+                Object.Destroy(eye.gameObject);
+                Object.Destroy(dusk);
+                Object.Destroy(root);
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator MobileGekkouSeparatesSetDepthFromGameplayDepth()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("Requires a graphics device.");
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var eye = new GameObject("Eye").AddComponent<Camera>();
+            var data = eye.GetUniversalAdditionalCameraData();
+            eye.enabled = false;
+            eye.cullingMask = 1;
+            eye.clearFlags = CameraClearFlags.SolidColor;
+            eye.allowHDR = false;
+            var target = new RenderTexture(64, 64, 24);
+            var pixels = new Texture2D(1, 1, TextureFormat.RGB24, false);
+            var previous = RenderTexture.active;
+            var root = new GameObject("GekkouPerformance");
+            var view = new PerformanceView();
+            // Force depth writes within the transparent queue, like the ice shells.
+            Renderer Quad(Color color, float depth, int queue)
+            {
+                var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                quad.transform.position = Vector3.forward * depth;
+                var renderer = quad.GetComponent<Renderer>();
+                var material = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { renderQueue = queue };
+                material.SetColor("_BaseColor", color);
+                renderer.sharedMaterial = material;
+                return renderer;
+            }
+            var set = Quad(Color.blue, .5f, 2000);
+            set.transform.SetParent(root.transform);
+            var near = Quad(Color.red, 2, 3004);
+            var far = Quad(Color.green, 3, 3005);
+            Color Center()
+            {
+                eye.Render();
+                RenderTexture.active = target;
+                pixels.ReadPixels(new Rect(32, 32, 1, 1), 0, 0);
+                return pixels.GetPixel(0, 0);
+            }
+            try
+            {
+                eye.targetTexture = target;
+                view.Prepare(root.transform, true);
+                Assert.True(view.Show(eye, data));
+                Assert.IsEmpty(data.cameraStack);
+                Assert.Greater(Center().r, .9f, "Nearest note must win over both scenery and a later, farther note.");
+                near.enabled = false;
+                Assert.Greater(Center().g, .9f);
+                far.enabled = false;
+                Assert.Greater(Center().b, .9f, "Depth reset must leave the set colour intact.");
+            }
+            finally
+            {
+                view.Hide(eye, data);
+                view.Release();
+                eye.targetTexture = null;
+                RenderTexture.active = previous;
+                target.Release();
+                Object.Destroy(target);
+                Object.Destroy(pixels);
+                foreach (var renderer in new[] { set, near, far })
+                {
+                    Object.Destroy(renderer.sharedMaterial);
+                    Object.Destroy(renderer.gameObject);
+                }
+                Object.Destroy(root);
+                Object.Destroy(eye.gameObject);
+            }
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator StagedGekkouReplayRestoresXrCameraAndReleasesTheSet()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var game = RhythmRoomTests.CreateRoomGame();
+            var room = (RhythmRoom)typeof(RhythmGame).GetField("room", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(game);
+            game.head.position = Vector3.up * 1.65f;
+            OpenPoster(game, room);
+            Toggle(room);
+            Toggle(room, AutoPlayOptions.Switch.Turn);
+
+            var eye = game.head.GetComponent<Camera>();
+            var data = eye.GetUniversalAdditionalCameraData();
+            data.allowXRRendering = true;
+            var renderer = data.scriptableRenderer;
+            var distances = eye.layerCullDistances;
+            int mask = eye.cullingMask;
+            int initialScenes = SceneManager.sceneCount;
+            game.MobilePresentation = true;
+            Assert.True(room.Update(true, false, false, default));
+            var scenePath = game.Map.PerformanceScene;
+            for (int play = 0; play < 2; ++play)
+            {
+                if (play == 1) game.ScheduleSong();
+                Assert.True(game.WaitingForPerformance);
+                Assert.IsNull(GekkouBudget.For(eye));
+                CollectionAssert.AreEqual(distances, eye.layerCullDistances);
+                yield return WaitForEnvironment(game);
+                game.RecordingFrameSeconds = play == 0 ? 72d : 109d;
+                game.SendMessage("LateUpdate");
+                var budget = GekkouBudget.For(eye);
+                Assert.IsNotNull(budget);
+                for (int i = 0; i < 180; ++i) budget.Advance(1f / 30);
+                Assert.AreSame(renderer, data.scriptableRenderer);
+                Assert.IsEmpty(data.cameraStack);
+                Assert.AreEqual(32, eye.layerCullDistances[24]);
+                Assert.AreEqual(24, eye.layerCullDistances[25]);
+                Assert.AreEqual(1, eye.GetComponentsInChildren<MeshRenderer>()
+                    .Count(m => m.name == "Gekkou gameplay depth"));
+                Assert.AreEqual(initialScenes + 1, SceneManager.sceneCount);
+                game.RecordingFrameSeconds = null;
+            }
+
+            room.Update(false, true, false, default);
+            Assert.IsNull(GekkouBudget.For(eye));
+            Assert.AreSame(renderer, data.scriptableRenderer);
+            CollectionAssert.AreEqual(distances, eye.layerCullDistances);
+            Assert.AreEqual(mask, eye.cullingMask);
+            double deadline = Time.realtimeSinceStartupAsDouble + 60;
+            while (SceneManager.GetSceneByPath(scenePath).isLoaded)
+            {
+                Assert.Less(Time.realtimeSinceStartupAsDouble, deadline);
+                yield return null;
+            }
+            yield return null;
+            Assert.AreEqual(initialScenes, SceneManager.sceneCount);
+            Assert.IsNull(eye.transform.Find("Gekkou gameplay depth"));
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator MobileGekkouLimitsTheSetAndRestoresTheCameraAfterReplay()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -612,9 +843,12 @@ namespace Freeman.Tests
             var eye = new GameObject("Eye").AddComponent<Camera>();
             var data = eye.GetUniversalAdditionalCameraData();
             data.renderShadows = true;
+            eye.cullingMask = 1;
             var distances = new float[32];
             distances[0] = 72;
             distances[25] = 50;
+            eye.useOcclusionCulling = true;
+            var updateMode = eye.GetVolumeFrameworkUpdateMode();
             eye.layerCullDistances = distances;
             var root = new GameObject("GekkouPerformance");
             var view = new PerformanceView();
@@ -624,13 +858,22 @@ namespace Freeman.Tests
             {
                 Assert.True(view.Show(eye, data));
                 Assert.False(view.UsePostProcessing);
+                Assert.False(eye.useOcclusionCulling);
                 Assert.False(data.renderShadows);
                 Assert.AreEqual(24, eye.layerCullDistances[25]);
                 Assert.AreEqual(32, eye.layerCullDistances[24]);
-                CollectionAssert.AreEqual(distances, view.GameplayCamera.layerCullDistances);
+                Assert.AreEqual(72, eye.layerCullDistances[0]);
+                Assert.AreEqual(1 | (1 << 24) | (1 << 25), eye.cullingMask);
+                Assert.IsEmpty(data.cameraStack);
+                Assert.IsNull(view.GameplayCamera);
+                Assert.AreEqual(1, eye.GetComponentsInChildren<MeshRenderer>().Length);
                 view.Hide(eye, data);
                 Assert.True(data.renderShadows);
+                Assert.True(eye.useOcclusionCulling);
+                Assert.AreEqual(updateMode, eye.GetVolumeFrameworkUpdateMode());
                 CollectionAssert.AreEqual(distances, eye.layerCullDistances);
+                Assert.AreEqual(1, eye.cullingMask);
+                Assert.IsEmpty(eye.GetComponentsInChildren<MeshRenderer>());
                 Assert.IsEmpty(data.cameraStack);
             }
             view.Release();
@@ -638,6 +881,7 @@ namespace Freeman.Tests
             view.Prepare(root.transform, true);
             Assert.True(view.Show(eye, data));
             Assert.True(view.UsePostProcessing);
+            Assert.AreSame(view.GameplayCamera, data.cameraStack.Single());
             Assert.True(data.renderShadows);
             CollectionAssert.AreEqual(distances, eye.layerCullDistances);
             view.Hide(eye, data);
@@ -841,6 +1085,9 @@ namespace Freeman.Tests
             var stage = (RhythmStage)typeof(RhythmGame).GetField("stage", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(game);
             double end = Time.unscaledTimeAsDouble;
             var gyro=results.Find("Perfect gyroscope");
+            int panelOrder = results.GetComponent<Canvas>().sortingOrder;
+            foreach (var part in gyro.GetComponentsInChildren<MeshRenderer>(true))
+                Assert.Greater(part.sortingOrder, panelOrder, part.name);
             var impact=results.Find("Landing wave");
             var echo=results.Find("Impact echo");
             stage.AnimateResults(end);
@@ -878,6 +1125,7 @@ namespace Freeman.Tests
             for (int i=1;i<=98;i++)
             {
                 stage.AnimateResults(end+GyroMotion.Contact*(i/98f));
+                Assert.Less(Mathf.Abs(gyro.localPosition.z), 20f, "Keep the tip within 28 mm of the panel.");
                 float height=gyro.localPosition.y, step=height-prevY;
                 if (i<=61)
                 {
@@ -911,6 +1159,7 @@ namespace Freeman.Tests
             // The frame recoils immediately. Individual pieces wait for the ring.
             double contact=end+GyroMotion.Contact;
             stage.AnimateResults(contact);
+            Assert.AreEqual(0f, gyro.localPosition.z, .001f, "Land on the panel plane.");
             Assert.True(echo.gameObject.activeSelf);
             Assert.Less(Vector3.Distance(gyro.localPosition+Vector3.left*6,echo.localPosition),.001f);
             Assert.AreEqual(gyro.localRotation,echo.localRotation);

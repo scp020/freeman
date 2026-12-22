@@ -21,10 +21,15 @@ namespace Freeman
         internal readonly Material Material, ImpactMaterial;
         static readonly int Phase = Shader.PropertyToID("_Phase");
 
-        public RankAssets()
+        public RankAssets(bool incremental = false)
         {
             Material = new Material(Resources.Load<Shader>("Freeman/RankLetter"));
             ImpactMaterial = new Material(Resources.Load<Shader>("Freeman/RankImpact"));
+            if (!incremental) foreach (var _ in LoadGlyphs()) { }
+        }
+
+        internal IEnumerable<int> LoadGlyphs()
+        {
             using var data = new BinaryReader(new MemoryStream(Resources.Load<TextAsset>("Freeman/RankLetters").bytes));
             while (data.BaseStream.Position < data.BaseStream.Length)
             {
@@ -42,6 +47,7 @@ namespace Freeman
                 glyph.Mesh.RecalculateNormals();
                 glyph.Mesh.UploadMeshData(true);
                 glyphs.Add(grade, glyph);
+                yield return 0;
             }
         }
 
@@ -112,6 +118,7 @@ namespace Freeman
     {
         static readonly string[] Order = { "D", "C", "B", "A", "AA", "AAA", "S", "SS", "SSS", "牛" };
         readonly UnityEngine.UI.RawImage image;
+        readonly float width;
         string shown;
 
         public RankIcon(RectTransform parent, float width, float x = 0)
@@ -120,7 +127,7 @@ namespace Freeman
                 .GetComponent<UnityEngine.UI.RawImage>();
             image.rectTransform.SetParent(parent, false);
             image.rectTransform.anchoredPosition = new Vector2(x, 0);
-            image.rectTransform.sizeDelta = new Vector2(width, width * 96 / 256);
+            this.width = width;
             image.texture = Resources.Load<Texture2D>("Freeman/RankIcons");
             image.raycastTarget = false;
             image.enabled = false;
@@ -132,9 +139,15 @@ namespace Freeman
             shown = grade;
             int index = System.Array.IndexOf(Order, grade);
             image.enabled = index >= 0 && image.texture;
-            if (image.enabled)
-                image.uvRect = new Rect((index % 2) * .5f, 1 - (index / 2 + 1) * .1875f, .5f, .1875f);
-            return image.enabled;
+            if (!image.enabled) return false;
+            // The trophy occupies the central 96×96 pixels of the last cell.
+            // Reuse the row image when paging back to a wide letter grade.
+            bool trophy = grade == "牛";
+            image.rectTransform.sizeDelta = trophy ? Vector2.one * (width * .55f)
+                : new Vector2(width, width * 96 / 256);
+            image.uvRect = trophy ? new Rect(336f/512, 32f/512, 96f/512, 96f/512)
+                : new Rect((index % 2) * .5f, 1 - (index / 2 + 1) * .1875f, .5f, .1875f);
+            return true;
         }
     }
 

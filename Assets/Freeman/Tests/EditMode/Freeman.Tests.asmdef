@@ -1,6 +1,6 @@
 {
   "name": "Freeman.Tests",
-  "references": ["Freeman.Runtime", "Unity.XR.Interaction.Toolkit", "Unity.RenderPipelines.Universal.Runtime", "UnityEngine.UI"],
+  "references": ["Freeman.Runtime", "Unity.InputSystem", "Unity.XR.Interaction.Toolkit", "Unity.RenderPipelines.Universal.Runtime", "Unity.RenderPipelines.Core.Runtime", "UnityEngine.UI"],
   "includePlatforms": ["Editor"],
   "optionalUnityReferences": ["TestAssemblies"]
 }

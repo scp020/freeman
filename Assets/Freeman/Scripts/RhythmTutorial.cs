@@ -17,7 +17,6 @@ namespace Freeman
         {
             Map = Beatmap.Parse(Load<TextAsset>("index").text, Load<TextAsset>("chart").text);
             Music = Load<AudioClip>("Tutorial");
-            if (Music.loadState == AudioDataLoadState.Unloaded) Music.LoadAudioData();
         }
 
         static T Load<T>(string name) where T : UnityEngine.Object =>

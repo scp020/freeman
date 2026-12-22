@@ -141,13 +141,14 @@ namespace Freeman
             return true;
         }
 
-        public void Start(HandSample hand, double seconds, double lead, bool rightHand = false)
+        public void Start(HandSample hand, double seconds, double lead, bool rightHand = false, double? contact = null)
         {
             if (!TryStrike(0)) return;
             // A single frame may contain both the head and the rest of a stroke.
             Vector3 span = hand.Position - hand.Previous;
             if (Cleared || hand.DeltaSeconds <= 0 || hand.DeltaSeconds >= .1f || span.sqrMagnitude < 1e-12f) return;
             float t = Mathf.Clamp01(Vector3.Dot(centers[0] - hand.Previous, span) / span.sqrMagnitude);
+            if (contact.HasValue) t = Mathf.Max(t, Mathf.Clamp01(1 - (float)((seconds - contact.Value) / hand.DeltaSeconds)));
             Vector3 point = hand.Previous + t * span;
             var from = new HandSample(true, point, point, 0);
             double begin = seconds - (1 - t) * hand.DeltaSeconds;
@@ -242,7 +243,7 @@ namespace Freeman
             return strikeAxes[nearest];
         }
 
-        (int Index, float At) Next(in Stroke stroke, Vector3 frameAxis, float after, double start, double end, double lead)
+        (int Index, float At) Next(in Stroke stroke, Vector3 frameAxis, float after, double start, double end, double lead, float fraction)
         {
             int best = -1;
             float earliest = float.PositiveInfinity, nearest = float.PositiveInfinity;
@@ -253,6 +254,8 @@ namespace Freeman
                     // Include 90 degrees, allowing for round-off in the unit tangents.
                     if (Vector3.Dot(frameAxis, strikeAxes[i]) < -1e-6f) continue;
                     if (!Contact(stroke, i, out float t, out float distance)) continue;
+                    if (t <= 0) continue;
+                    if (fraction < 1) t = 1 - (1 - t) * fraction;
                     if (t <= after || t > earliest || times[i] > start + (end - start) * t + lead) continue;
                     if (t == earliest && distance >= nearest) continue;
                     best = i;
@@ -275,21 +278,33 @@ namespace Freeman
         // Both hands share a time cursor. A point unlocked midway through the
         // frame cannot retroactively use the other hand's earlier contact.
         public bool? Touch(HandSample previousLeft, HandSample left, HandSample previousRight, HandSample right,
-            double start, double end, double lead)
+            double start, double end, double lead, bool timed = false, bool keepStrikes = false)
         {
-            LeftStruck = RightStruck = false;
+            if (!keepStrikes) LeftStruck = RightStruck = false;
             if (firstLive == 0 || Cleared) return null;
             bool continuous = end > start && end - start < .1;
+            if (timed)
+            {
+                // Preserve the original point-only contact after a gap.
+                // Never sweep from a pose before tracking was interrupted.
+                start = end - Math.Max(left.DeltaSeconds, right.DeltaSeconds);
+                continuous = true;
+            }
             var a = new Stroke(previousLeft, left, continuous);
             var b = new Stroke(previousRight, right, continuous);
-            Vector3 leftAxis = FrameAxis(a, start + lead);
-            Vector3 rightAxis = FrameAxis(b, start + lead);
+            // The two samples may end together but begin at different
+            // timestamps. Convert both local contact fractions to one cursor.
+            float span = Math.Max(left.DeltaSeconds, right.DeltaSeconds);
+            float leftSpan = timed && span > 0 ? left.DeltaSeconds / span : 1;
+            float rightSpan = timed && span > 0 ? right.DeltaSeconds / span : 1;
+            Vector3 leftAxis = FrameAxis(a, (timed ? end - left.DeltaSeconds : start) + lead);
+            Vector3 rightAxis = FrameAxis(b, (timed ? end - right.DeltaSeconds : start) + lead);
             bool? scoringHand = null;
             float after = 0;
             while (!Cleared && after < 1)
             {
-                var l = Next(a, leftAxis, after, start, end, lead);
-                var r = Next(b, rightAxis, after, start, end, lead);
+                var l = Next(a, leftAxis, after, start, end, lead, leftSpan);
+                var r = Next(b, rightAxis, after, start, end, lead, rightSpan);
                 if (l.Index < 0 && r.Index < 0) break;
                 after = Mathf.Min(l.At, r.At);
                 // Resolve simultaneous contacts against the same eligibility

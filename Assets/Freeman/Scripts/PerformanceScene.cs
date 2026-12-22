@@ -36,9 +36,12 @@ namespace Freeman
         UniversalAdditionalCameraData cameraData;
         CameraClearFlags clear;
         bool post, hdr, showing, disposed;
-        public bool Loading { get; private set; }
+        bool waitingForSlot, loading;
+        IEnumerator<int> setup;
+        public bool Loading => waitingForSlot || loading || setup != null;
 
-        // An exit followed by a second selection can overlap a non-cancellable load.
+        // Unity does not cancel native scene loading. Avoid a second copy during a quick retry.
+        static AsyncOperation unloading;
         static readonly List<PerformanceScene> pending = new();
 
         public PerformanceScene(RhythmGame game, Transform stage)
@@ -57,12 +60,20 @@ namespace Freeman
                 return;
             }
 
-            Loading = true;
+            if (Busy()) waitingForSlot = true;
+            else BeginLoad();
+        }
+
+        bool Busy() => (unloading != null && !unloading.isDone) || pending.Exists(p => p.path == path);
+
+        void BeginLoad()
+        {
+            loading = true;
             if (pending.Count == 0) SceneManager.sceneLoaded += OnLoaded;
             pending.Add(this);
             var op = SceneManager.LoadSceneAsync(path, LoadSceneMode.Additive);
             if (op == null) Failed();
-            else op.completed += _ => { if (Loading) Failed(); };
+            else op.completed += _ => { if (loading) Failed(); };
         }
 
         static void OnLoaded(Scene loaded, LoadSceneMode mode)
@@ -72,17 +83,33 @@ namespace Freeman
             if (request == null) return;
             request.EndLoad();
             request.scene = loaded;
-            if (request.disposed || !request.stage)
+            foreach (var obj in loaded.GetRootGameObjects()) obj.SetActive(false);
+            if (request.disposed || !request.stage) { request.Unload(); return; }
+            request.setup = request.Bind();
+            if (!request.game.MobilePresentation) request.AdvancePreparation();
+        }
+
+        internal void AdvancePreparation()
+        {
+            if (disposed) return;
+            if (waitingForSlot && !Busy())
             {
-                foreach (var obj in loaded.GetRootGameObjects()) obj.SetActive(false);
-                request.Unload();
-                return;
+                waitingForSlot = false;
+                BeginLoad();
             }
-            try { request.Bind(); }
+            if (setup == null) return;
+            try
+            {
+                double deadline = Time.realtimeSinceStartupAsDouble + .0015;
+                while (setup.MoveNext())
+                    if (game.MobilePresentation && Time.realtimeSinceStartupAsDouble >= deadline) return;
+                setup.Dispose();
+                setup = null;
+            }
             catch (Exception ex)
             {
                 Debug.LogException(ex);
-                request.Unload();
+                Unload();
             }
         }
 
@@ -94,17 +121,16 @@ namespace Freeman
 
         void EndLoad()
         {
-            Loading = false;
+            loading = false;
             pending.Remove(this);
             if (pending.Count == 0) SceneManager.sceneLoaded -= OnLoaded;
         }
 
-        void Bind()
+        IEnumerator<int> Bind()
         {
             Animator animator = null;
             foreach (var obj in scene.GetRootGameObjects())
             {
-                obj.SetActive(false);
                 if (obj.TryGetComponent<Animator>(out var candidate)) animator = candidate;
             }
             var clips = animator ? animator.runtimeAnimatorController?.animationClips : null;
@@ -117,10 +143,13 @@ namespace Freeman
             foreach (var camera in root.GetComponentsInChildren<Camera>(true)) camera.enabled = false;
             foreach (var listener in root.GetComponentsInChildren<AudioListener>(true)) listener.enabled = false;
             foreach (var target in root.GetComponentsInChildren<IPerformanceCamera>(true)) target.UseCamera(eye);
-            view.Prepare(root, Application.isMobilePlatform);
+            yield return 0;
+            foreach (var step in view.PrepareSteps(root, game.MobilePresentation)) yield return step;
             systems = root.GetComponentsInChildren<ParticleSystem>(true);
             petals = root.GetComponentsInChildren<IWhitePetals>(true);
-            performance = new ChartPerformance(root.gameObject, animator, clips[0]);
+            yield return 0;
+            var stills = preview && !view.UsePostProcessing ? preview.StillIntervals(clips[0]) : null;
+            performance = new ChartPerformance(root.gameObject, animator, clips[0], stills);
         }
 
         void Suspend(Behaviour component)
@@ -167,6 +196,7 @@ namespace Freeman
             }
             root.SetPositionAndRotation(stage.TransformPoint(offset), stage.rotation * heading);
             performance.Render(seconds, true);
+            view.SyncWaterSky();
             foreach (var effect in petals) effect.Paused = pause;
             if (pause)
             {
@@ -199,9 +229,16 @@ namespace Freeman
 
         void Unload()
         {
+            setup?.Dispose();
+            setup = null;
+            waitingForSlot = false;
+            systems = null;
+            petals = null;
+            root = null;
             view.Release();
             if (scene.IsValid() && scene.isLoaded && SceneManager.sceneCount > 1)
-                SceneManager.UnloadSceneAsync(scene);
+                unloading = SceneManager.UnloadSceneAsync(scene, UnloadSceneOptions.UnloadAllEmbeddedSceneObjects);
+            scene = default;
         }
 
         public void Dispose()

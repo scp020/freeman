@@ -21,13 +21,16 @@ namespace Freeman
         static readonly float LiftTime = ApexTime - FallDuration*RiseStretch*Sqrt(.5f);
         const float Sweep = 3.65f, Width = .54f, Depth = .33f, Turns = 1.12f;
         const float Drag = .38f, Braking = 1.38f, FrameTurns = 1.68f, Lean = 5.6f;
-        const float Tau = 2*PI, NearScale = 2.55f, Diameter = 182, Distance = 922;
+        const float Tau = 2*PI, Diameter = 182;
+        // The tip lands on the canvas. Keep the entry and orbit within a few
+        // centimetres of it, without flattening the spinning rings themselves.
+        const float DepthTravel = 18;
         const float Settle = .66f;
         public const float Unit = Diameter/4.9f;
-        public static readonly Vector3 Rest = new Vector3(-211,-13,-185);
+        public static readonly Vector3 Rest = new Vector3(-241,-13,0);
         // The original trophy's lens looked down the grade slot. In the game both eyes
         // are centred on the panel. Correct the resting azimuth once, without billboarding.
-        static readonly float SlotYaw = Atan2(Rest.x,Distance)*Rad2Deg;
+        static readonly float SlotYaw = Atan2(Rest.x,1.55f/.0014f)*Rad2Deg;
 
         static float Smooth(float x)
         {
@@ -75,7 +78,7 @@ namespace Freeman
             float z=-drift*.14f*(.75f*Cos(phase)+.25f*Cos(.72f*elapsed));
             var route=Route(t);
             return Rest+new Vector3(-Rest.x*route.x+Diameter*x, Diameter*Height(t),
-                -Distance*(1-1/NearScale)*route.y-Diameter*z);
+                -DepthTravel*(route.y+z));
         }
 
         internal static void Sample(float t, Transform pivot, Transform cradle, Transform inner, Transform flywheel)

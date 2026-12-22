@@ -125,6 +125,52 @@ namespace Freeman.Tests
         }
 
         [Test]
+        public void StillIntervalsFollowTheClipAndExcludeWaterAndPetalTransitions()
+        {
+            var clip = Resources.Load<AnimationClip>(Folder + "GekkouTimeline");
+            var stills = ChartPlayPreview.FindStills(clip);
+            bool Still(float t) => System.Array.Exists(stills, span => t >= span.x && t <= span.y);
+            Assert.IsTrue(Still(76));
+            Assert.IsTrue(Still(132));
+            foreach (float t in new[] { 12f, 42.5f, 94.04f, 105.25f, 124.2f, 125.1f, 148.5f })
+                Assert.IsFalse(Still(t), t.ToString());
+        }
+
+        [Test]
+        public void StillIntervalsDoNotHideCurvedMotionOrReuseAPoseAcrossSeeks()
+        {
+            var root = new GameObject("Origin", typeof(Animator));
+            var prop = new GameObject("Prop").transform;
+            prop.SetParent(root.transform);
+            var clip = new AnimationClip();
+            var curve = new AnimationCurve(new Keyframe(0, 0), new Keyframe(2, 0, 0, 1),
+                new Keyframe(4, 0, -1, 0), new Keyframe(5, 2), new Keyframe(8, 2));
+            AnimationUtility.SetEditorCurve(clip,
+                EditorCurveBinding.FloatCurve("Prop", typeof(Transform), "m_LocalPosition.x"), curve);
+            var stills = ChartPlayPreview.FindStills(clip);
+            var performance = new ChartPerformance(root, root.GetComponent<Animator>(), clip, stills);
+            try
+            {
+                Assert.That(stills, Has.Length.EqualTo(2));
+                foreach (float t in new[] { 1f, 1.5f, 2.5f, 3f, 6f, 7f, 1f })
+                {
+                    performance.Render(t, true);
+                    Assert.That(prop.localPosition.x, Is.EqualTo(curve.Evaluate(t)).Within(.0001f));
+                }
+                performance.Hide();
+                prop.localPosition = Vector3.right;
+                performance.Render(1.5, true);
+                Assert.That(prop.localPosition.x, Is.EqualTo(0).Within(.0001f));
+            }
+            finally
+            {
+                performance.Dispose();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(clip);
+            }
+        }
+
+        [Test]
         public void SamplingTracksAbsoluteTimeAcrossFrameDropsPauseAndReplay()
         {
             var root = new GameObject("Test origin");

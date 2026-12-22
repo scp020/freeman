@@ -12,6 +12,8 @@ namespace Freeman
         readonly double duration;
         readonly SkyboxEvents skybox;
         readonly PetalEvents petals;
+        readonly Vector2[] stills;
+        double sampled = -1;
         PlayableGraph graph;
         AnimationClipPlayable playback;
 
@@ -38,9 +40,10 @@ namespace Freeman
             return new ChartPerformance(anchor, instance, clips[0]);
         }
 
-        internal ChartPerformance(GameObject anchor, Animator animator, AnimationClip clip)
+        internal ChartPerformance(GameObject anchor, Animator animator, AnimationClip clip, Vector2[] stills = null)
         {
             this.anchor = anchor;
+            this.stills = stills;
             duration = clip.length;
             petals = animator.GetComponent<PetalEvents>();
             if (petals) petals.Bind(clip);
@@ -67,14 +70,29 @@ namespace Freeman
             }
             if (!anchor.activeSelf) anchor.SetActive(true);
             double time = System.Math.Min(seconds, duration);
-            playback.SetTime(time);
-            graph.Evaluate(0);
+            if (!SamePose(time))
+            {
+                playback.SetTime(time);
+                graph.Evaluate(0);
+                sampled = time;
+            }
             if (petals) petals.Sample((float)time);
             if (skybox) skybox.Sample((float)time);
         }
 
+        // Only reuse a sampled pose within one uninterrupted still interval.
+        // Events above and all time-driven effects continue at the song clock.
+        bool SamePose(double time)
+        {
+            if (stills == null) return false;
+            foreach (var span in stills)
+                if (time >= span.x && time <= span.y) return sampled >= span.x && sampled <= span.y;
+            return false;
+        }
+
         public void Hide()
         {
+            sampled = -1;
             if (skybox) skybox.ResetSkybox();
             if (anchor.activeSelf)
             {

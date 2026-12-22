@@ -4,7 +4,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Reflection;
 using System.Text;
 using UnityEditor;
@@ -60,6 +59,7 @@ namespace Freeman.Editor
             oldEnabled=game.enabled; game.enabled=false;
             oldBackground=Application.runInBackground; Application.runInBackground=true;
             stage=(RhythmStage)typeof(RhythmGame).GetField("stage",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(game);
+            game.PinCaptureNotes();
             block=new MaterialPropertyBlock();
             foreach(var canvas in FindObjectsByType<Canvas>(FindObjectsSortMode.None))
                 if(canvas.enabled) { hidden.Add(canvas); canvas.enabled=false; }

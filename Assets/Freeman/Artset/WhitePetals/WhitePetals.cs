@@ -83,10 +83,12 @@ namespace Freeman
         Vector3 lastVolume;
         bool wasBaked;
         int sampledFrame = -1;
+        float elapsed;
 
         void OnEnable()
         {
             playhead = math.max(0, playbackTime);
+            elapsed = 0;
             Simulate(0);
         }
 
@@ -94,13 +96,20 @@ namespace Freeman
         {
             bool playing = Application.IsPlaying(gameObject);
             if (playing && sampledFrame == Time.frameCount && manualTime && wasBaked) return;
-            Simulate(playing && !Paused ? Time.deltaTime : 0);
+            elapsed += playing && !Paused ? Time.deltaTime : 0;
+            // Distant emitters can reuse their mesh for one frame. Accumulate
+            // simulation time, but never let batching push us over the step cap.
+            if (playing && !Paused && NearCount == 0 && elapsed < .05f &&
+                GekkouBudget.PetalLevel(gameObject.scene.handle) >= 2 && (Time.frameCount + seed) % 2 != 0) return;
+            Simulate(elapsed);
+            elapsed = 0;
         }
 
         // Absolute time is independent of speed. Keep sampling while paused so LOD follows the head.
         public void SetTime(double seconds)
         {
             if (!double.IsFinite(seconds) || seconds > float.MaxValue) return;
+            elapsed = 0;
             sampledFrame = Time.frameCount;
             manualTime = true;
             playbackTime = (float)System.Math.Max(0, seconds);
@@ -220,7 +229,7 @@ namespace Freeman
                 particles = particles, vertices = vertices, shape = shape, indices = indices,
                 counts = drawCounts, box = box, sizes = sizes, active = active,
                 lod = viewer != null, world = world, eye = eye, near = near, far = far,
-                farDensity = math.saturate(farDensity)
+                farDensity = math.saturate(farDensity) * (GekkouBudget.PetalLevel(gameObject.scene.handle) == 5 ? .7f : 1)
             }.Run();
             Upload(drawCounts[0], bounds);
         }

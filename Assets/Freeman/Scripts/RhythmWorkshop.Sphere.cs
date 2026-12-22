@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 using static Freeman.WorkshopProject;
 using Icon = Freeman.WorkshopIcon;

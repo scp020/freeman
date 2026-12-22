@@ -4,7 +4,6 @@ using System.Linq;
 using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace Freeman.Editor
 {

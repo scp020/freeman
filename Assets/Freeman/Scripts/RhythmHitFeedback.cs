@@ -136,6 +136,9 @@ namespace Freeman
         readonly IRhythmHapticOutput haptics;
         readonly byte[] events;
         readonly Slot[] slots = new Slot[PoolCapacity];
+        readonly Material material;
+        readonly bool stageLocal, iceShards;
+        int preparedSlots;
         readonly Impulse[] pending = new Impulse[2];
         readonly double[] nextHoldPulse = new double[2];
         readonly List<Request> pendingHolds = new List<Request>(2);
@@ -164,11 +167,10 @@ namespace Freeman
         public int HapticRejected => HapticRequests - HapticAccepted;
         public int LeftRequests { get; private set; }
         public int RightRequests { get; private set; }
-        public double SongSeconds => lastSeconds;
 
         public RhythmHitFeedback(Beatmap map, float reach, Transform stageRoot, Transform owner,
             Material material, Color tapColor, Color flickColor, Settings settings, IRhythmHapticOutput haptics,
-            float? stride = null, bool stageLocal = false, bool iceShards = false)
+            float? stride = null, bool stageLocal = false, bool iceShards = false, bool incremental = false)
         {
             if (material == null) throw new ArgumentNullException(nameof(material), "Assign the persistent hit-particle material.");
             this.map = map; this.reach = reach; this.stride = stride ?? reach;
@@ -181,8 +183,18 @@ namespace Freeman
             strikeUntil = new double[map.Notes.Length * 2];
             root = new GameObject("Freeman Hit Feedback (Runtime)");
             root.transform.SetParent(stageLocal ? stageRoot : owner, false);
-            for (int i = 0; i < slots.Length; i++)
+            this.material = material;
+            this.stageLocal = stageLocal;
+            this.iceShards = iceShards;
+            if (!incremental) PrepareBursts(PoolCapacity);
+        }
+
+        internal bool PrepareBursts(int count)
+        {
+            int limit = Math.Min(slots.Length, preparedSlots + count);
+            for (; preparedSlots < limit; preparedSlots++)
             {
+                int i = preparedSlots;
                 var obj = new GameObject("Hit burst " + i);
                 obj.transform.SetParent(root.transform, false);
                 var system = obj.AddComponent<ParticleSystem>();
@@ -212,6 +224,7 @@ namespace Freeman
                 system.SetParticles(slot.Particles, ParticlesPerSlot);
                 system.Clear(false); renderer.enabled = false;
             }
+            return preparedSlots == slots.Length;
         }
 
         public static Request BuildRequest(Beatmap map, int index, Judgement judgement, double seconds,
@@ -482,7 +495,7 @@ namespace Freeman
         public void ClearEffects()
         {
             ClearPendingHaptics();
-            for (int i = 0; i < slots.Length; i++)
+            for (int i = 0; i < preparedSlots; i++)
             {
                 var slot = slots[i]; slot.System.Clear(false); slot.Renderer.enabled = false;
                 slot.Active = false; slot.LiveCount = 0;

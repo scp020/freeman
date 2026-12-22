@@ -151,13 +151,15 @@ namespace Freeman
             }
         }
 
-        void BuildLobby()
+        System.Collections.Generic.IEnumerable<int> BuildLobby()
         {
             lobby = new GameObject("Selection hall");
+            lobby.SetActive(false);
             lobby.transform.SetParent(presentation.transform, false);
             lobby.transform.SetPositionAndRotation(area.Origin, area.Rotation);
             lobbyWalls = new PlayfieldWalls(lobby.transform, lobby: true);
             lobbyWalls.Place(area.Area, area.Origin.y, area.Origin.y + eyeHeight, RhythmRoomArea.CornerRadius);
+            yield return 0;
             exit = new LobbyExit(Canvas("Return to menu", lobby.transform, 1040, 2140), title.font, game.neutralMaterial);
             exit.Rect.localScale = Vector3.one * .001f;
 
@@ -170,6 +172,7 @@ namespace Freeman
             targetDot.gameObject.SetActive(false);
             RhythmNoteVisuals.SetOpacity(pointer, Accent, .94f, new MaterialPropertyBlock());
             RhythmNoteVisuals.SetOpacity(targetDot.GetComponent<Renderer>(), Color.white, 1, new MaterialPropertyBlock());
+            yield return 0;
             BuildBoards();
         }
 
@@ -246,7 +249,7 @@ namespace Freeman
         {
             if (!lobby) return;
             lobby.SetActive(false);
-            foreach (var chapter in chapters)
+            foreach (var chapter in chapters ?? System.Array.Empty<ChapterCard>())
             {
                 chapter.Beacon.Dispose();
                 chapter.TrackList.Dispose();
@@ -255,10 +258,16 @@ namespace Freeman
             chapters = null;
             selectedChapter = null;
             launching = false;
-            lobbyWalls.Dispose();
-            exit.Dispose();
-            settingsBoard.Dispose();
-            rankBoard.Dispose();
+            lobbyWalls?.Dispose();
+            exit?.Dispose();
+            settingsBoard?.Dispose();
+            rankBoard?.Dispose();
+            lobbyWalls = null;
+            exit = null;
+            settingsBoard = null;
+            rankBoard = null;
+            pointer = null;
+            targetDot = null;
             Object.Destroy(lobby);
             lobby = null;
         }

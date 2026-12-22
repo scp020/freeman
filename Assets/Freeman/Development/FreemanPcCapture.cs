@@ -94,6 +94,7 @@ namespace Freeman.Editor
             game = FindFirstObjectByType<RhythmGame>();
             simulator = FindFirstObjectByType<XRInteractionSimulator>();
             if (game == null || simulator == null) throw new InvalidOperationException("Game and XRI simulator are required.");
+            game.PinCaptureNotes();
             CacheVisuals();
             hmd = InputSystem.devices.OfType<XRSimulatedHMD>().Single();
             recordingTrack = RecordingHitTrack.Build(game.Map,game.tapHitSound,game.flickHitSound,game.hitSoundVolume,out double trackStart);

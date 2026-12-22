@@ -23,7 +23,7 @@ namespace Freeman
     public sealed class HandVelocityAverage
     {
         public const double WindowSeconds = .04;
-        const double MaximumSampleGapSeconds = .1;
+        internal const double MaximumSampleGapSeconds = .1;
 
         struct Sample
         {
@@ -32,35 +32,36 @@ namespace Freeman
             public Sample(double seconds, Vector3 position) { Seconds = seconds; Position = position; }
         }
 
-        readonly List<Sample> samples = new List<Sample>(8);
+        readonly Sample[] samples = new Sample[TimedHandBuffer.Capacity];
+        int first, count;
 
         public Vector3 Add(double seconds, Vector3 position, bool continuous)
         {
-            if (!continuous || samples.Count > 0 &&
-                (seconds <= samples[samples.Count - 1].Seconds || seconds - samples[samples.Count - 1].Seconds >= MaximumSampleGapSeconds))
-                Reset();
-
-            samples.Add(new Sample(seconds, position));
-            double cutoff = seconds - WindowSeconds;
-            while (samples.Count > 2 && samples[1].Seconds <= cutoff)
-                samples.RemoveAt(0);
-
-            Vector3 integratedVelocity = Vector3.zero;
-            double integratedSeconds = 0;
-            for (int index = 1; index < samples.Count; index++)
+            if (count != 0)
             {
-                Sample previous = samples[index - 1], current = samples[index];
-                double interval = current.Seconds - previous.Seconds;
-                double overlap = current.Seconds - System.Math.Max(previous.Seconds, cutoff);
-                if (interval <= 0 || overlap <= 0) continue;
-                integratedVelocity += (current.Position - previous.Position) * (float)(overlap / interval);
-                integratedSeconds += overlap;
+                double dt = seconds - samples[(first + count - 1) % samples.Length].Seconds;
+                if (!continuous || dt <= 0 || dt >= MaximumSampleGapSeconds) Reset();
             }
+            double cutoff = seconds - WindowSeconds;
+            while (count > 1 && (count == samples.Length || samples[(first + 1) % samples.Length].Seconds <= cutoff))
+            {
+                first = (first + 1) % samples.Length;
+                count--;
+            }
+            samples[(first + count++) % samples.Length] = new Sample(seconds, position);
+            if (count == 1) return Vector3.zero;
 
-            return integratedSeconds > 0 ? integratedVelocity / (float)integratedSeconds : Vector3.zero;
+            // Integrated piecewise-linear velocity is displacement between
+            // the window boundaries. Only the oldest interval may be partial.
+            var a = samples[first];
+            if (a.Seconds >= cutoff) return (position - a.Position) / (float)(seconds - a.Seconds);
+            var b = samples[(first + 1) % samples.Length];
+            if (b.Seconds == seconds) return (position - a.Position) / (float)(seconds - a.Seconds);
+            float fraction = (float)((b.Seconds - cutoff) / (b.Seconds - a.Seconds));
+            return ((position - b.Position) + (b.Position - a.Position) * fraction) / (float)WindowSeconds;
         }
 
-        public void Reset() => samples.Clear();
+        public void Reset() => first = count = 0;
     }
 
     // Pure gameplay state: the same judge is used by real devices, XRI simulation, and tests.
@@ -78,7 +79,7 @@ namespace Freeman
 
         struct HoldContact
         {
-            public double LastSampleSeconds, Frontier;
+            public double LastSampleSeconds, Frontier, CoveredUntil;
             public bool RightHand;
         }
 
@@ -137,9 +138,18 @@ namespace Freeman
         readonly HeadCandidate?[] candidates;
         readonly HoldContact[] contacts;
         readonly HoldPath[] paths;
+        readonly double[] times;
+        readonly Vector3[] targets;
+        int first, end;
+        bool timed, batch;
+        double through;
         internal readonly double HoldLeadSeconds;
         HandSample previousLeft, previousRight;
         internal HoldPath Path(int index) => paths[index];
+        internal double HeadTime(int index) => times[index];
+        internal Vector3 Target(int index) => targets[index];
+        int prepared;
+        internal bool Ready => prepared == paths.Length;
         internal double HoldFrontier(int index) => paths[index].Flicks?.RibbonStart ?? candidates[index]?.Contact.Frontier ??
             (States[index] == NoteState.Holding ? contacts[index].Frontier : paths[index].Start);
         public bool LastContactWasRight(int index) => contacts[index].RightHand;
@@ -148,6 +158,12 @@ namespace Freeman
         public RhythmJudge(Beatmap map, float reach, float? stride = null, float? tapPredictionSeconds = null,
             float? flickHitRadius = null, float? flickDirectionToleranceDegrees = null, float? holdJudgementRadius = null,
             double? approachSeconds = null)
+            : this(map, reach, stride, false, tapPredictionSeconds, flickHitRadius,
+                flickDirectionToleranceDegrees, holdJudgementRadius, approachSeconds) { }
+
+        internal RhythmJudge(Beatmap map, float reach, float? stride, bool incremental,
+            float? tapPredictionSeconds = null, float? flickHitRadius = null, float? flickDirectionToleranceDegrees = null,
+            float? holdJudgementRadius = null, double? approachSeconds = null)
         {
             Map = map; Reach = reach; Stride = stride ?? reach;
             MaxScore = ChartScore.MaximumFor(map);
@@ -161,36 +177,70 @@ namespace Freeman
             candidates = new HeadCandidate?[States.Length];
             contacts = new HoldContact[States.Length];
             paths = new HoldPath[States.Length];
+            times = new double[States.Length];
+            targets = new Vector3[States.Length];
             HoldLeadSeconds = approachSeconds ?? map.ApproachSeconds;
-            for (int index = 0; index < paths.Length; index++)
-                if (map.Notes[index].Hold.Length > 1) paths[index] = new HoldPath(map, map.Notes[index], reach, Stride, FlickHitRadius);
+            if (!incremental) Prepare(paths.Length);
         }
 
-        // Hold sweeps use the last sample too. In a moving first-person stage
-        // its old chart coordinates would include the camera's translation/yaw.
+        // Called only before the song clock and input stream start.
+        internal void Prepare(int count)
+        {
+            int limit = Math.Min(paths.Length, prepared + count);
+            for (; prepared < limit; prepared++)
+            {
+                var note = Map.Notes[prepared];
+                times[prepared] = Map.BeatToSeconds(note.Beat);
+                targets[prepared] = Map.WorldPosition(note, note.Beat, Reach, Stride);
+                if (note.Hold.Length > 1) paths[prepared] = new HoldPath(Map, note, Reach, Stride, FlickHitRadius);
+            }
+        }
+
+        // Only the timestamped stream can vouch for both endpoints. Public Step
+        // remains the single-frame API for preview, tools and legacy callers.
+        internal void StepTimed(double seconds, HandSample left, HandSample right, double settled, bool sameBatch)
+        {
+            previousLeft = Previous(left);
+            previousRight = Previous(right);
+            StepCore(seconds, left, right, settled, true, sameBatch);
+        }
+
+        static HandSample Previous(HandSample hand) =>
+            new HandSample(hand.Tracked && hand.DeltaSeconds > 0, hand.Previous, hand.Previous, 0);
+
         internal void StepMovingStage(double seconds, HandSample left, HandSample right)
         {
-            static HandSample Previous(HandSample hand) =>
-                new HandSample(hand.Tracked && hand.DeltaSeconds > 0, hand.Previous, hand.Previous, 0);
             previousLeft = Previous(left);
             previousRight = Previous(right);
             Step(seconds, left, right);
         }
 
-        public void Step(double seconds, HandSample left, HandSample right)
+        public void Step(double seconds, HandSample left, HandSample right) =>
+            StepCore(seconds, left, right, seconds, false, false);
+
+        void StepCore(double seconds, HandSample left, HandSample right, double settled, bool verified, bool sameBatch)
         {
-            MovingHolds.Clear();
-            LeftOnHold = RightOnHold = false;
             if (seconds < previousTime) return;
             previousTime = seconds;
+            timed = verified;
+            through = settled;
+            batch = sameBatch;
+            MovingHolds.Clear();
+            LeftOnHold = RightOnHold = false;
+            // Both chart importers sort heads stably. Never retire an active
+            // hold or an unfinished visual tail just because its head is old.
+            while (end < times.Length && times[end] <= seconds + HitWindow + TimingEpsilon) end++;
+            while (first < end && (States[first] == NoteState.Miss || States[first] == NoteState.Hit &&
+                (paths[first]?.Flicks == null || paths[first].Flicks.Cleared || seconds > paths[first].End + HoldGraceSeconds)))
+                first++;
             // Complete existing holds before judging a new head at their end beat.
-            for (int i = 0; i < States.Length; i++)
+            for (int i = first; i < end; i++)
             {
                 var note = Map.Notes[i];
                 if (States[i] == NoteState.Holding)
                 {
                     var result = FollowHold(i, seconds, left, right, ref contacts[i], out bool leftContact, out bool rightContact);
-                    if (result.HasValue) EndHold(i, result.Value, seconds);
+                    if (result.HasValue) EndHold(i, result.Value, timed ? Math.Min(seconds, paths[i].End + HoldGraceSeconds) : seconds);
                     else
                     {
                         LeftOnHold |= leftContact;
@@ -203,23 +253,23 @@ namespace Freeman
                     // The last group can score before the hand reaches its end.
                     // Finish drawing that stroke without scoring or vibrating twice.
                     double previous = contacts[i].LastSampleSeconds;
-                    tail.Touch(previousLeft, left, previousRight, right, previous, seconds, HoldLeadSeconds);
+                    tail.Touch(previousLeft, left, previousRight, right, previous, seconds, HoldLeadSeconds, timed, batch);
                     contacts[i].LastSampleSeconds = seconds;
                 }
                 else if (note.Hold.Length > 1 && candidates[i] is HeadCandidate candidate && !candidate.HoldEnd.HasValue)
                 {
                     var result = FollowHold(i, seconds, left, right, ref candidate.Contact, out _, out _);
-                    if (result.HasValue) candidate.HoldEnd = (result.Value, seconds);
+                    if (result.HasValue) candidate.HoldEnd = (result.Value, timed ? Math.Min(seconds, paths[i].End + HoldGraceSeconds) : seconds);
                     candidates[i] = candidate;
                 }
             }
             SelectHeads(seconds, left, right);
 
-            for (int index = 0; index < States.Length; index++)
+            for (int index = first; index < end; index++)
             {
                 if (States[index] == NoteState.Holding && paths[index].Flicks != null) MovingHolds.Add(index);
                 if (States[index] != NoteState.Pending) continue;
-                double offset = seconds - Map.BeatToSeconds(Map.Notes[index].Beat);
+                double offset = through - times[index];
                 if (candidates[index] is HeadCandidate candidate)
                 {
                     if (offset + TimingEpsilon < candidate.Error) continue;
@@ -229,7 +279,7 @@ namespace Freeman
                     if (States[index] == NoteState.Holding)
                     {
                         contacts[index] = candidate.Contact;
-                        if (candidate.HoldEnd is { } end) EndHold(index, end.Result, end.Seconds);
+                        if (candidate.HoldEnd is { } tail) EndHold(index, tail.Result, tail.Seconds);
                     }
                 }
                 else if (offset > HitWindow + TimingEpsilon)
@@ -247,9 +297,9 @@ namespace Freeman
             {
                 // The first contact spends the head. A closer timing sample
                 // cannot win it back or trigger a second head impulse.
-                contacts[index].LastSampleSeconds = seconds;
+                contacts[index].LastSampleSeconds = previousTime;
                 HitHead(index, false, seconds, rightHand);
-                chain.Start(hand, seconds, HoldLeadSeconds, rightHand);
+                chain.Start(hand, previousTime, HoldLeadSeconds, rightHand, timed ? seconds : (double?)null);
                 if (chain.Complete) EndHold(index, Judgement.HoldComplete, seconds);
                 return;
             }
@@ -265,21 +315,21 @@ namespace Freeman
         // the hand giving it up needs a fallback. Keep ties in chart order.
         struct HandChoices
         {
-            public (int Index, double Error, float Distance)? Best, Other;
+            public (int Index, double Error, float Distance, double Time)? Best, Other;
 
-            public void Offer(int index, double error, float distance)
+            public void Offer(int index, double error, float distance, double time)
             {
-                bool BetterThan((int Index, double Error, float Distance)? other) =>
+                bool BetterThan((int Index, double Error, float Distance, double Time)? other) =>
                     !other.HasValue || error < other.Value.Error ||
                     (error == other.Value.Error && distance < other.Value.Distance);
 
                 if (BetterThan(Best))
                 {
                     Other = Best;
-                    Best = (index, error, distance);
+                    Best = (index, error, distance, time);
                 }
                 else if (BetterThan(Other))
-                    Other = (index, error, distance);
+                    Other = (index, error, distance, time);
             }
         }
 
@@ -287,41 +337,36 @@ namespace Freeman
         {
             if (!left.Tracked && !right.Tracked) return;
             HandChoices leftTaps = default, rightTaps = default, leftHolds = default, rightHolds = default;
-            for (int i = 0; i < States.Length; i++)
+            for (int i = first; i < end; i++)
             {
                 if (States[i] != NoteState.Pending) continue;
                 var note = Map.Notes[i];
-                double error = Math.Abs(seconds - Map.BeatToSeconds(note.Beat));
-                if (error > HitWindow + TimingEpsilon ||
-                    (candidates[i] is HeadCandidate prior && error >= prior.Error - TimingEpsilon)) continue;
-
-                var target = Map.WorldPosition(note, note.Beat, Reach, Stride);
-                bool leftMatches = TryHead(note, left, target, out float leftDistance);
-                bool rightMatches = TryHead(note, right, target, out float rightDistance);
+                if (seconds - times[i] > HitWindow + (timed ? Math.Max(left.DeltaSeconds, right.DeltaSeconds) : 0) + TimingEpsilon)
+                    continue;
+                bool l = Match(i, left, seconds, out double lt, out double le, out float ld);
+                bool r = Match(i, right, seconds, out double rt, out double re, out float rd);
                 if (paths[i] != null)
                 {
-                    if (leftMatches) leftHolds.Offer(i, error, leftDistance);
-                    if (rightMatches) rightHolds.Offer(i, error, rightDistance);
+                    if (l) leftHolds.Offer(i, le, ld, lt);
+                    if (r) rightHolds.Offer(i, re, rd, rt);
                 }
                 else if (!note.Swing.HasValue)
                 {
-                    if (leftMatches) leftTaps.Offer(i, error, leftDistance);
-                    if (rightMatches) rightTaps.Offer(i, error, rightDistance);
+                    if (l) leftTaps.Offer(i, le, ld, lt);
+                    if (r) rightTaps.Offer(i, re, rd, rt);
                 }
-                else if (leftMatches || rightMatches)
+                else if (l || r)
                 {
-                    // Each standalone Flick is independent of the Tap choice.
-                    // If both hands qualify, remember this note only once.
-                    bool useRight = rightMatches && (!leftMatches || rightDistance < leftDistance);
-                    RememberHit(i, error, seconds, useRight, useRight ? right : left);
+                    // Standalone Flicks are independent of Taps and Holds.
+                    if (r && (!l || re < le || re == le && rd < ld)) RememberHit(i, re, rt, true, right);
+                    else RememberHit(i, le, lt, false, left);
                 }
             }
-            AssignHands(seconds, left, right, leftTaps, rightTaps);
-            AssignHands(seconds, left, right, leftHolds, rightHolds);
+            AssignHands(left, right, leftTaps, rightTaps);
+            AssignHands(left, right, leftHolds, rightHolds);
         }
 
-        void AssignHands(double seconds, HandSample left, HandSample right,
-            in HandChoices leftChoices, in HandChoices rightChoices)
+        void AssignHands(HandSample left, HandSample right, in HandChoices leftChoices, in HandChoices rightChoices)
         {
             var leftHit = leftChoices.Best;
             var rightHit = rightChoices.Best;
@@ -335,30 +380,84 @@ namespace Freeman
                     rightHit.Value.Distance + (otherLeft?.Distance ?? 0) < leftHit.Value.Distance + (otherRight?.Distance ?? 0);
                 if (giveSharedToRight) leftHit = otherLeft; else rightHit = otherRight;
             }
-            if (leftHit.HasValue) RememberHit(leftHit.Value.Index, leftHit.Value.Error, seconds, false, left);
-            if (rightHit.HasValue) RememberHit(rightHit.Value.Index, rightHit.Value.Error, seconds, true, right);
+            if (leftHit.HasValue) RememberHit(leftHit.Value.Index, leftHit.Value.Error, leftHit.Value.Time, false, left);
+            if (rightHit.HasValue) RememberHit(rightHit.Value.Index, rightHit.Value.Error, rightHit.Value.Time, true, right);
         }
 
-        bool TryHead(Beatmap.Note note, HandSample hand, Vector3 target, out float distance)
+        bool Match(int i, HandSample hand, double seconds, out double time, out double error, out float distance)
         {
-            if (!note.Swing.HasValue) return TryTap(hand, target, TapPredictionSeconds, out distance);
+            time = seconds;
+            error = Math.Abs(seconds - times[i]);
             distance = float.PositiveInfinity;
-            if (!hand.Tracked || hand.Velocity.magnitude < .3f) return false;
+            if (!hand.Tracked) return false;
+            var note = Map.Notes[i];
+            Vector3 target = targets[i];
+            bool tap = !note.Swing.HasValue;
+            if (hand.Velocity.magnitude < (tap ? MinimumTapPredictionSpeed : .3f)) return false;
+            if (!tap && Vector3.Dot(hand.Velocity.normalized, Map.WorldSwingDirection(note)) <
+                Mathf.Cos(FlickDirectionToleranceDegrees * Mathf.Deg2Rad)) return false;
 
-            // Keep the closest approach for hand selection even with a box-shaped hit region.
-            distance = DistanceToSegment(target, hand.Previous, hand.Position);
-            if (IsFlick(note))
+            // Prediction is the original Tap rule at the measured endpoint only.
+            // Never extrapolate a sample into a future (or expired) window.
+            bool matched = tap && error <= HitWindow + TimingEpsilon && TryTap(hand, target, TapPredictionSeconds, out distance);
+            if (!timed)
             {
-                if (!CrossesFlickBox(Map.HeadRotation(note), hand.Previous - target, hand.Position - target))
-                    return false;
+                if (error > HitWindow + TimingEpsilon) return false;
+                if (!tap)
+                {
+                    distance = DistanceToSegment(target, hand.Previous, hand.Position);
+                    matched = IsFlick(note)
+                        ? FlickInterval(Map.HeadRotation(note), hand.Previous - target, hand.Position - target, out _, out _)
+                        : distance <= FlickHitRadius;
+                }
             }
-            else if (distance > FlickHitRadius) return false; // Hold heads retain their full sphere.
-
-            float minimumDirectionDot = Mathf.Cos(FlickDirectionToleranceDegrees * Mathf.Deg2Rad);
-            return Vector3.Dot(hand.Velocity.normalized, Map.WorldSwingDirection(note)) >= minimumDirectionDot;
+            else if (hand.DeltaSeconds > 0 && hand.DeltaSeconds < HandVelocityAverage.MaximumSampleGapSeconds)
+            {
+                Vector3 a = hand.Previous - target, b = hand.Position - target, delta = b - a;
+                float length = delta.sqrMagnitude;
+                if (length > 1e-12f)
+                {
+                    float enter, exit;
+                    bool crosses = IsFlick(note)
+                        ? FlickInterval(Map.HeadRotation(note), a, b, out enter, out exit)
+                        : SphereInterval(a, delta, length, tap ? HitRadius : FlickHitRadius, out enter, out exit);
+                    if (crosses)
+                    {
+                        // Intersect the measured spatial interval with the *original*
+                        // time window. Do not replay a departing Tap from the prior sample.
+                        double start = seconds - hand.DeltaSeconds;
+                        double from = Math.Max(start + enter * hand.DeltaSeconds, times[i] - HitWindow);
+                        double to = Math.Min(start + exit * hand.DeltaSeconds, times[i] + HitWindow);
+                        float closest = -Vector3.Dot(a, delta) / length;
+                        if (from <= to + TimingEpsilon && (!tap || closest > 0))
+                        {
+                            double contact = Math.Max(from, Math.Min(to, start + closest * hand.DeltaSeconds));
+                            double offset = Math.Abs(contact - times[i]);
+                            if (!matched || offset < error)
+                            {
+                                time = contact;
+                                error = offset;
+                                distance = (a + delta * (float)((contact - start) / hand.DeltaSeconds)).magnitude;
+                                matched = true;
+                            }
+                        }
+                    }
+                }
+            }
+            return matched && (!(candidates[i] is HeadCandidate prior) || error < prior.Error - TimingEpsilon);
         }
 
-        static bool CrossesFlickBox(Quaternion rotation, Vector3 from, Vector3 to)
+        static bool SphereInterval(Vector3 a, Vector3 delta, float length, float radius, out float enter, out float exit)
+        {
+            float middle = -Vector3.Dot(a, delta) / length;
+            float margin = radius * radius - (a + delta * middle).sqrMagnitude;
+            float span = Mathf.Sqrt(Mathf.Max(0, margin / length));
+            enter = Mathf.Max(0, middle - span);
+            exit = Mathf.Min(1, middle + span);
+            return margin >= 0 && enter <= exit;
+        }
+
+        static bool FlickInterval(Quaternion rotation, Vector3 from, Vector3 to, out float begin, out float finish)
         {
             // Right-handed chart axes in the Unity glyph: X = up (tip),
             // Y = forward (away from the player), Z = left (across the arrow).
@@ -366,7 +465,10 @@ namespace Freeman
             Vector3 a = inverse * from;
             Vector3 b = inverse * to;
             float enter = 0, exit = 1;
-            return Clip(a.y, b.y, .25f) && Clip(a.z, b.z, .40f) && Clip(-a.x, -b.x, .25f);
+            bool hit = Clip(a.y, b.y, .25f) && Clip(a.z, b.z, .40f) && Clip(-a.x, -b.x, .25f);
+            begin = enter;
+            finish = exit;
+            return hit;
 
             // All three slabs must contain the hand at the same point of the swept segment.
             bool Clip(float start, float end, float halfExtent)
@@ -385,7 +487,8 @@ namespace Freeman
         {
             return new HoldContact
             {
-                LastSampleSeconds = seconds,
+                LastSampleSeconds = previousTime,
+                CoveredUntil = previousTime,
                 Frontier = paths[index]?.Start ?? seconds,
                 RightHand = rightHand
             };
@@ -397,13 +500,19 @@ namespace Freeman
             leftContact = rightContact = false;
             var path = paths[index];
             double deadline = path.End + HoldGraceSeconds;
-            if (seconds > deadline + TimingEpsilon) return Judgement.HoldBreak;
+            if (seconds > deadline + TimingEpsilon)
+            {
+                if (!timed) return Judgement.HoldBreak;
+                left = Until(left, seconds, deadline);
+                right = Until(right, seconds, deadline);
+                seconds = deadline;
+            }
             double previous = contact.LastSampleSeconds;
             contact.LastSampleSeconds = seconds;
             bool continuous = seconds - previous < .1;
             if (path.Flicks is HoldFlicks chain)
             {
-                contact.RightHand = chain.Touch(previousLeft, left, previousRight, right, previous, seconds, HoldLeadSeconds)
+                contact.RightHand = chain.Touch(previousLeft, left, previousRight, right, previous, seconds, HoldLeadSeconds, timed, batch)
                     ?? contact.RightHand;
                 if (chain.Complete) return Judgement.HoldComplete;
             }
@@ -413,12 +522,28 @@ namespace Freeman
                 leftContact = path.NearStart(left, HoldJudgementRadius);
                 rightContact = path.NearStart(right, HoldJudgementRadius);
                 if (leftContact != rightContact) contact.RightHand = rightContact;
-                bool held = (leftContact && left.DeltaSeconds > 0 && path.NearStart(previousLeft, HoldJudgementRadius)) ||
-                    (rightContact && right.DeltaSeconds > 0 && path.NearStart(previousRight, HoldJudgementRadius));
-                if (held && continuous) contact.Frontier += Math.Max(0, seconds - Math.Max(previous, path.Start));
+                bool heldLeft = leftContact && left.DeltaSeconds > 0 && path.NearStart(previousLeft, HoldJudgementRadius);
+                bool heldRight = rightContact && right.DeltaSeconds > 0 && path.NearStart(previousRight, HoldJudgementRadius);
+                if ((heldLeft || heldRight) && (timed || continuous))
+                {
+                    // Only credit the union of observed intervals, even with
+                    // alternating or overlapping reports from the two hands.
+                    double start = timed ? Math.Max(contact.CoveredUntil, seconds -
+                        Math.Max(heldLeft ? left.DeltaSeconds : 0, heldRight ? right.DeltaSeconds : 0)) : previous;
+                    contact.Frontier += Math.Max(0, seconds - Math.Max(start, path.Start));
+                    contact.CoveredUntil = seconds;
+                }
                 if (contact.Frontier + TimingEpsilon >= path.End) return Judgement.HoldComplete;
             }
-            return seconds + TimingEpsilon >= deadline ? Judgement.HoldBreak : (Judgement?)null;
+            return through + TimingEpsilon >= deadline ? Judgement.HoldBreak : (Judgement?)null;
+        }
+
+        static HandSample Until(HandSample hand, double seconds, double deadline)
+        {
+            double dt = hand.DeltaSeconds - (seconds - deadline);
+            if (!hand.Tracked || dt <= 0) return default;
+            var endpoint = Vector3.Lerp(hand.Previous, hand.Position, (float)(dt / hand.DeltaSeconds));
+            return new HandSample(true, endpoint, hand.Previous, (float)dt, hand.Velocity);
         }
 
         void HitHead(int index, bool perfect, double seconds, bool rightHand)

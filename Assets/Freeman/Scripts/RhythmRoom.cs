@@ -70,7 +70,53 @@ namespace Freeman
             public readonly bool IsTutorial;
             public string Title => IsTutorial ? "新手教程" : Current.Map.Title;
             public readonly AudioClip Music;
-            public readonly Texture2D Cover;
+            public Texture2D Cover { get; private set; }
+            ResourceRequest coverRequest;
+
+            public IEnumerable<int> LoadCover(bool asyncLoad)
+            {
+                string path = $"FreemanSongs/{Id}/Cover";
+                if (asyncLoad)
+                {
+                    coverRequest = Resources.LoadAsync<Texture2D>(path);
+                    while (!coverRequest.isDone) yield return 0;
+                    Cover = coverRequest.asset as Texture2D;
+                    coverRequest = null;
+                }
+                else Cover = Load<Texture2D>(path);
+                if (!Cover) throw new InvalidOperationException("Missing song cover: " + path);
+            }
+
+            public void ReleasePoster()
+            {
+                AutoMenu?.Dispose();
+                AutoMenu = null;
+                Beacon?.Dispose();
+                Beacon = null;
+                ShowDifficulties = null;
+                Poster = null;
+                Label = Actions = null;
+                ActionBand = FocusFrame = null;
+                Border = null;
+                PosterSurface = null;
+                PosterGroup = null;
+                Flash = null;
+                // ResourceRequests cannot be cancelled. A quick re-entry may
+                // have already taken ownership of the same texture.
+                if (coverRequest != null && Application.isMobilePlatform)
+                {
+                    var abandoned = coverRequest;
+                    abandoned.completed += _ =>
+                    {
+                        if (coverRequest == null && !Cover && abandoned.asset)
+                            Resources.UnloadAsset(abandoned.asset);
+                    };
+                }
+                coverRequest = null;
+                if (Cover && Application.isMobilePlatform) Resources.UnloadAsset(Cover);
+                Cover = null;
+                showingBack = false;
+            }
             public readonly Chart[] Charts;
             public readonly PosterDifficulty[] PosterDifficulties;
             public Vector2 Anchor;
@@ -126,7 +172,6 @@ namespace Freeman
                 ApproachKey = ApproachPreferencePrefix + Id;
                 Key = "TUTORIAL";
                 Artist = RhythmTutorial.Song;
-                Cover = Load<Texture2D>("FreemanSongs/Tutorial/Cover");
                 Music = lesson.Music;
                 Charts = new[] { new Chart("tutorial", "4", lesson.Map) };
                 PosterDifficulties = new[] { new PosterDifficulty("入门", "4", 0, 0) };
@@ -142,8 +187,6 @@ namespace Freeman
                 string path = $"FreemanSongs/{id}/";
                 var metadata = Load<TextAsset>(path + "index");
                 Music = Load<AudioClip>(path + id);
-                if (Music.loadState == AudioDataLoadState.Unloaded) Music.LoadAudioData();
-                Cover = Load<Texture2D>(path + "Cover");
                 Charts = new Chart[charts.Length];
                 for (int index = 0; index < charts.Length; index++)
                 {
@@ -252,6 +295,9 @@ namespace Freeman
         Song playingSong;
         float posterExitTime;
         bool pendingLayout;
+        IEnumerator<int> lobbySetup;
+        bool? passthroughState;
+        double retryPassthrough;
         Song settingsSong;
         RhythmWorkshop workshop;
         bool workshopTesting;
@@ -400,7 +446,15 @@ namespace Freeman
             // Start the underlay before fading out. Keep it alive until the last
             // translucent frame, even when the user's normal weight is zero.
             bool request = Calibrating || calibrationFade > 0 || realityWeight > 0;
-            bool accepted = setPassthrough(request);
+            // During the fade only alpha changes. Do not repeatedly enter the native
+            // OpenXR extension, or retry a failed session every render frame.
+            bool accepted = passthroughState == request;
+            if (!game.MobilePresentation || (!accepted && (!request || Time.unscaledTimeAsDouble >= retryPassthrough)))
+            {
+                accepted = setPassthrough(request);
+                passthroughState = accepted || !request ? request : null;
+                retryPassthrough = accepted ? 0 : Time.unscaledTimeAsDouble + .5;
+            }
             bool available = !request || accepted;
             float opacity = (1 - realityWeight / 100f) * Mathf.SmoothStep(1, 0, calibrationFade);
             if (!available) opacity = 1;
@@ -471,7 +525,23 @@ namespace Freeman
                     return false;
                 }
                 ResetCalibration();
+                if (game.MobilePresentation)
+                {
+                    boundaryGuide.Show("正在开启现实透视");
+                    return false;
+                }
                 confirm = back = false;
+            }
+            if (lobbySetup != null)
+            {
+                if (back) ReturnHome();
+                else if (!applicationPaused && tracked)
+                {
+                    Show(true, "选择章节", "正在准备选曲大厅", "B  返回");
+                    AdvanceLobby();
+                }
+                else Show(true, "场地校准", "正在等待地面和头显追踪", "B  返回");
+                return false;
             }
             if (TutorialActive && (game.State == SessionState.Ready || game.State == SessionState.Finished))
                 return UpdateTutorialMenu(confirm, back, tracked);
@@ -521,6 +591,12 @@ namespace Freeman
             if (game.State == SessionState.Playing || game.State == SessionState.Paused)
             {
                 StopPreview();
+                if (back && game.WaitingForPerformance)
+                {
+                    if (game.TutorialPlaying) LeaveTutorial();
+                    else { game.LeaveRoomChart(); RestorePosters(); }
+                    return false;
+                }
                 bool inside = tracked && area.ContainsLocal(area.ToRoom(game.head.position));
                 if (game.State == SessionState.Playing && (!inside || pause)) game.TogglePause();
                 else if (game.State == SessionState.Paused)
@@ -605,7 +681,7 @@ namespace Freeman
             {
                 // Present the menu on the very frame that hides the lobby.
                 anchored = false;
-                if (headTracked && lobby.activeSelf && !originChanged)
+                if (headTracked && lobby && lobby.activeSelf && !originChanged)
                 {
                     AnchorEntry(area.Origin.y);
                     home.SetTracking(true, confirmedArea.HasValue);
@@ -743,8 +819,8 @@ namespace Freeman
             editing = globalSettings = false;
             if (lobby)
             {
-                settingsBoard.Hide();
-                rankBoard.Hide();
+                settingsBoard?.Hide();
+                rankBoard?.Hide();
             }
             settingsSong?.AutoMenu?.Hide();
             settingsSong = null;
@@ -943,13 +1019,7 @@ namespace Freeman
             else if (confirm && corners == 3)
             {
                 confirmedArea = area;
-                EnterLobby();
-                if (PlayerPrefs.GetInt(RhythmTutorial.InvitationPreference) == 0)
-                {
-                    tutorialState = TutorialState.Invitation;
-                    HideTutorialLobby();
-                    ShowTutorialInvitation();
-                }
+                EnterLobby(true);
                 return;
             }
             else if (confirm)
@@ -1021,33 +1091,62 @@ namespace Freeman
             controls.color = new Color(.78f, .86f, .95f);
         }
 
-        void EnterLobby()
+        void EnterLobby(bool offerTutorial = false)
         {
             shell.Hide();
             diagram.Show(false);
             DrawOutline();
-            PlacePosters();
             locked = true;
             SetCalibrationLayout(false);
-            panel.gameObject.SetActive(false);
             outline.enabled = true;
             ApplyBackground();
+            lobbySetup = PlacePosters(offerTutorial);
+            Show(true, "选择章节", "正在准备选曲大厅", "B  返回");
+            if (!game.MobilePresentation) while (lobbySetup != null) AdvanceLobby();
         }
 
-        void PlacePosters()
+        void AdvanceLobby()
+        {
+            try
+            {
+                if (lobbySetup.MoveNext()) return;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex);
+                ReturnHome();
+                return;
+            }
+            lobbySetup.Dispose();
+            lobbySetup = null;
+        }
+
+        IEnumerator<int> PlacePosters(bool offerTutorial)
         {
             posters = new GameObject("Song posters");
             posters.transform.SetParent(presentation.transform, false);
             posters.SetActive(false);
             foreach (var song in songs)
             {
+                foreach (var step in song.LoadCover(game.MobilePresentation)) yield return step;
                 song.Poster = MakePoster(song);
                 song.Beacon = new RhythmPositionBeacon(presentation.transform, game.neutralMaterial, song.Key + " position beacon");
+                yield return 0;
             }
-            BuildLobby();
+            foreach (var step in BuildLobby()) yield return step;
+            yield return 0;
             BuildChapters();
+            yield return 0;
             UpdateSongPositions();
             ShowChapters();
+            panel.gameObject.SetActive(false);
+            if (offerTutorial && PlayerPrefs.GetInt(RhythmTutorial.InvitationPreference) == 0)
+            {
+                tutorialState = TutorialState.Invitation;
+                HideTutorialLobby();
+                ShowTutorialInvitation();
+            }
+            else lobby.SetActive(true);
         }
 
         void UpdateSongPositions()
@@ -1210,7 +1309,10 @@ namespace Freeman
 
         void UpdatePreview(Song song, double dspTime)
         {
-            if (song == null || applicationPaused || song.Music.loadState != AudioDataLoadState.Loaded)
+            if (song != null && !applicationPaused && song.Music.loadType != AudioClipLoadType.Streaming &&
+                song.Music.loadState == AudioDataLoadState.Unloaded) song.Music.LoadAudioData();
+            if (song == null || applicationPaused || (song.Music.loadType != AudioClipLoadType.Streaming &&
+                song.Music.loadState != AudioDataLoadState.Loaded))
             {
                 StopPreview();
                 return;
@@ -1243,7 +1345,12 @@ namespace Freeman
         {
             // The SDK caches the requested state. Release it so returning from the
             // system boundary editor makes a fresh request for the current scene.
-            if (paused && !applicationPaused) setPassthrough(false);
+            if (paused && !applicationPaused)
+            {
+                setPassthrough(false);
+                passthroughState = null;
+                retryPassthrough = 0;
+            }
             applicationPaused = paused;
             if (paused)
             {
@@ -1298,6 +1405,8 @@ namespace Freeman
 
         void ResetCalibration()
         {
+            lobbySetup?.Dispose();
+            lobbySetup = null;
             ClearTutorial();
             StopPreview();
             CloseSettings();
@@ -1313,18 +1422,14 @@ namespace Freeman
             boundaryGuide.Hide();
             panel.gameObject.SetActive(false);
             SetCalibrationLayout(!atHome);
-            ApplyBackground();
+            // Give the head-tracked boundary prompt one frame before opening
+            // the native camera layer. AdvanceBackground owns the fade.
+            if (!game.MobilePresentation || !Calibrating) ApplyBackground();
             playingSong = null;
             outline.enabled = false;
             shell.Hide();
             diagram.Show(false);
-            foreach (var song in songs)
-            {
-                song.AutoMenu?.Dispose();
-                song.AutoMenu = null;
-                song.Beacon?.Dispose();
-                song.Beacon = null;
-            }
+            foreach (var song in songs) song.ReleasePoster();
             if (posters) { posters.SetActive(false); Object.Destroy(posters); posters = null; }
         }
 
@@ -1546,11 +1651,8 @@ namespace Freeman
             shell.Dispose();
             diagram.Dispose();
             boundaryGuide.Dispose();
-            foreach (var song in songs)
-            {
-                song.AutoMenu?.Dispose();
-                song.Beacon?.Dispose();
-            }
+            lobbySetup?.Dispose();
+            foreach (var song in songs) song.ReleasePoster();
             Object.Destroy(panel.gameObject);
             Object.Destroy(presentation);
         }

@@ -365,10 +365,13 @@ namespace Freeman.Tests
                         var record = history.Find("Cell 0 2").GetComponent<Text>();
                         var grade = history.Find("Cell 0 3").GetComponent<Text>();
                         Assert.That(record.text, Is.EqualTo("100.00%"));
-                        Assert.That(grade.text, Is.EqualTo("牛"));
+                        Assert.That(grade.text, Is.EqualTo("陀螺仪"));
+                        Assert.IsFalse(grade.enabled);
                         var icon = grade.GetComponentInChildren<RawImage>();
                         Assert.IsTrue(icon.enabled);
-                        Assert.AreEqual(new Rect(.5f, .0625f, .5f, .1875f), icon.uvRect);
+                        Assert.AreEqual(new Rect(336f/512, 32f/512, 96f/512, 96f/512), icon.uvRect);
+                        Assert.AreEqual(icon.rectTransform.rect.width, icon.rectTransform.rect.height);
+                        Assert.Less(icon.rectTransform.rect.height, 56);
                         for (int c = 0; c < 6; c++)
                         {
                             var cell = history.Find($"Cell 0 {c}").GetComponent<Text>();
@@ -390,6 +393,7 @@ namespace Freeman.Tests
                         Assert.That(record.text, Is.EqualTo("94.00%"));
                         Assert.That(grade.text, Is.EqualTo("AAA"));
                         Assert.AreEqual(new Rect(.5f, .4375f, .5f, .1875f), icon.uvRect);
+                        Assert.AreEqual(new Vector2(84, 31.5f), icon.rectTransform.sizeDelta);
                         Assert.That(history.Find("Cell 1 5").GetComponent<Text>().enabled, Is.False);
                         Elapse(.4);
                         Assert.That(Quaternion.Angle(angle,history.rotation), Is.LessThan(.05f));

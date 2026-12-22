@@ -23,6 +23,7 @@ Shader "Freeman/Window Glow HDR URP"
 
             HLSLPROGRAM
             #pragma vertex Vert
+            #pragma multi_compile_instancing
             #pragma fragment Frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
@@ -44,6 +45,7 @@ Shader "Freeman/Window Glow HDR URP"
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
                 DECLARE_LIGHTMAP_OR_SH(lightmapUV, vertexSH, 2);
+                UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
             struct Varyings
@@ -53,11 +55,14 @@ Shader "Freeman/Window Glow HDR URP"
                 half3 normalWS : TEXCOORD1;
                 half fogFactor : TEXCOORD2;
                 DECLARE_LIGHTMAP_OR_SH(lightmapUV, vertexSH, 3);
+                UNITY_VERTEX_OUTPUT_STEREO
             };
 
             Varyings Vert(Attributes input)
             {
-                Varyings output;
+                Varyings output = (Varyings)0;
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
                 VertexPositionInputs positionInputs = GetVertexPositionInputs(input.positionOS.xyz);
                 VertexNormalInputs normalInputs = GetVertexNormalInputs(input.normalOS);
                 output.positionCS = positionInputs.positionCS;
@@ -71,6 +76,7 @@ Shader "Freeman/Window Glow HDR URP"
 
             half4 Frag(Varyings input) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 SurfaceData surfaceData = (SurfaceData)0;
                 surfaceData.albedo = _BaseColor.rgb;
                 surfaceData.metallic = 0;

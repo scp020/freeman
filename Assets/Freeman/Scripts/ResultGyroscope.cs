@@ -9,6 +9,7 @@ namespace Freeman
     internal sealed class ResultGyroscope : System.IDisposable
     {
         readonly Transform pivot, cradle, inner, flywheel;
+        readonly int panelOrder;
         readonly Transform wave, contact, echo;
         readonly Material echoBlue, echoGold;
         const float EchoOffset=6, EchoSeconds=.28f, EchoAlpha=.12f;
@@ -33,7 +34,7 @@ namespace Freeman
             t.gameObject.AddComponent<MeshFilter>().sharedMesh=shape;
             var renderer=t.gameObject.AddComponent<MeshRenderer>();
             renderer.sharedMaterial=finish;
-            renderer.sortingOrder=12;
+            renderer.sortingOrder=panelOrder+2;
             renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
             renderer.receiveShadows=false;
             return t;
@@ -64,7 +65,7 @@ namespace Freeman
             var mesh=new Mesh { name="Rim reflection", vertices=positions, triangles=indices };
             mesh.SetUVs(0,uv);
             mesh.bounds=new Bounds(Vector3.zero,Vector3.one*(2*radius+1.4f));
-            Part(ring,mesh,radiance).GetComponent<Renderer>().sortingOrder=11;
+            Part(ring,mesh,radiance).GetComponent<Renderer>().sortingOrder=panelOrder+1;
         }
 
         static Material EchoGlass(Material original)
@@ -91,6 +92,9 @@ namespace Freeman
 
         public ResultGyroscope(Transform panel)
         {
+            // The canvas does not write depth. Draw even the rear arcs after it,
+            // keeping the glass depth test for occlusion inside the gyroscope.
+            panelOrder=panel.GetComponent<Canvas>().sortingOrder;
             var shader=Resources.Load<Shader>("Freeman/GyroGlass");
             blue=new Material(shader);
             gold=new Material(shader);
@@ -101,7 +105,7 @@ namespace Freeman
             wave=RhythmStage.MakePrimitive("Landing wave",PrimitiveType.Quad,pulse,panel);
             wave.localScale=new Vector3(1000,720,1);
             wave.localPosition=Vector3.back;
-            wave.GetComponent<Renderer>().sortingOrder=11;
+            wave.GetComponent<Renderer>().sortingOrder=panelOrder+1;
             pivot=Node(panel,"Perfect gyroscope");
             pivot.localScale=Vector3.one*GyroMotion.Unit;
             var frame=Node(pivot,"Upright frame");
@@ -147,7 +151,7 @@ namespace Freeman
             tap.localPosition=Vector3.forward*.068f;
             Part(tap,GyroGeometry.TapRim(),gold);
             // The transparent lens is drawn last to keep the moving vanes visible.
-            Part(tap,GyroGeometry.Lens(),gold).GetComponent<Renderer>().sortingOrder=13;
+            Part(tap,GyroGeometry.Lens(),gold).GetComponent<Renderer>().sortingOrder=panelOrder+3;
 
             // Freeze the exact contact pose once. Share the original meshes, without
             // a second halo, reflection or wave. A seek never depends on a previous frame.
@@ -161,17 +165,15 @@ namespace Freeman
             {
                 if (part.sharedMaterial==radiance) { part.enabled=false; continue; }
                 part.sharedMaterial=part.sharedMaterial==blue ? echoBlue : echoGold;
-                part.sortingOrder=11;
+                part.sortingOrder=panelOrder+1;
             }
             echo.gameObject.SetActive(false);
 
-            // Project the physical contact point onto the panel for a centred player.
-            var eye=panel.InverseTransformPoint(panel.parent.position);
             contact=RhythmStage.MakePrimitive("Tip reflection",PrimitiveType.Quad,pulse,panel);
             contact.localScale=new Vector3(124,16,1);
             reflection=contact.GetComponent<Renderer>();
-            reflection.sortingOrder=11;
-            strike=Vector3.LerpUnclamped(eye,GyroMotion.Rest,-eye.z/(GyroMotion.Rest.z-eye.z));
+            reflection.sortingOrder=panelOrder+1;
+            strike=GyroMotion.Rest;
             pieces=ResultBreakup.Attach(panel,strike);
         }
 

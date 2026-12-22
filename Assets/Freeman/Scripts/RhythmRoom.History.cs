@@ -103,7 +103,7 @@ namespace Freeman
                     rows[r,1].text = $"玩家 {item.player:00}";
                     var result = item.Result(chartMaximum);
                     rows[r,2].text = result.PercentText;
-                    rows[r,3].text = result.Grade;
+                    rows[r,3].text = result.IsPerfect ? "陀螺仪" : result.Grade;
                     rows[r,3].enabled = !grades[r].Show(result.Grade);
                     rows[r,4].text = item.combo.ToString();
                     rows[r,5].text = new DateTime(item.utc, DateTimeKind.Utc).ToLocalTime().ToString("yy/MM/dd HH:mm");

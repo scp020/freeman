@@ -318,10 +318,5 @@ namespace Freeman
             // 180 down, 270 left. Pitch uses the same down-positive chart basis.
             return Quaternion.Euler(note.Pitch, heading, 0) * new Vector3(Mathf.Sin(angle), Mathf.Cos(angle), 0);
         }
-
-        public Vector3 SwingDirection(Note note, double viewBeat)
-        {
-            return Quaternion.Euler(0, (float)-TrailAt(viewBeat).Heading, 0) * WorldSwingDirection(note);
-        }
     }
 }

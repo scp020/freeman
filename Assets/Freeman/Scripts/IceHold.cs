@@ -88,6 +88,14 @@ namespace Freeman
             return renderer;
         }
 
+        internal void Recycle()
+        {
+            geometry = null;
+            previousFrom = double.NaN;
+            span = default;
+            shell.enabled = water.enabled = Cursor.enabled = false;
+        }
+
         internal void Prepare(HoldPath path, Vector3 normal)
         {
             if (geometry != null || path.Stationary) return;

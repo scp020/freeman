@@ -4,6 +4,15 @@ Shader "Freeman/Gekkou Open Water"
     {
         [Normal] _Water_Normal("Swell", 2D) = "bump" {}
         [Normal] _Wave_Ripple_Normal("Ripples", 2D) = "bump" {}
+        _Water_Map("Foam pattern", 2D) = "black" {}
+        _Swell_Height("Height", Float) = .12
+        _Swell_Length("Length", Float) = 4.2
+        _Swell_Speed("Speed", Float) = .85
+        _Swell_Choppiness("Chop", Float) = .83
+        _Swell_Irregularity("Irregularity", Float) = .95
+        _Surface_Exposure("Timeline exposure", Float) = 1
+        [HideInInspector] _WaterSky("Performance sky", Cube) = "" {}
+        [HideInInspector] _SkyParams("Cosine, sine and exposure", Vector) = (1,0,0,0)
     }
     SubShader
     {
@@ -19,9 +28,18 @@ Shader "Freeman/Gekkou Open Water"
             #pragma fragment Frag
             #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Texture.hlsl"
+            #include "Assets/WaterSystem/Shaders/Includes/WaterOcean.hlsl"
 
             TEXTURE2D(_Water_Normal); SAMPLER(sampler_Water_Normal);
             TEXTURE2D(_Wave_Ripple_Normal); SAMPLER(sampler_Wave_Ripple_Normal);
+            TEXTURE2D(_Water_Map); SAMPLER(sampler_Water_Map);
+            TEXTURECUBE(_WaterSky); SAMPLER(sampler_WaterSky);
+            CBUFFER_START(UnityPerMaterial)
+                float _Swell_Height, _Swell_Length, _Swell_Speed, _Swell_Choppiness;
+                float _Swell_Irregularity, _Surface_Exposure;
+                float4 _SkyParams;
+            CBUFFER_END
 
             struct Attributes
             {
@@ -34,7 +52,8 @@ Shader "Freeman/Gekkou Open Water"
                 float4 positionCS : SV_POSITION;
                 float4 uv : TEXCOORD0;
                 half3 toEye : TEXCOORD1;
-                half2 slope : TEXCOORD2;
+                half4 normalCrest : TEXCOORD2;
+                half3 sky : TEXCOORD3;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -43,20 +62,27 @@ Shader "Freeman/Gekkou Open Water"
                 UNITY_SETUP_INSTANCE_ID(v);
                 Varyings o = (Varyings)0;
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                // The inner and outer tiles share one origin. Moving the stage
-                // during Auto Play must not drag the ripples across the surface.
+                // Both LOD meshes share the same undeformed coordinates. Evaluate
+                // the authored waves once per vertex, including the outer ring.
                 float2 p = v.positionOS.xz;
-                float2 phase = float2(dot(p, float2(1.4, .51)), dot(p, float2(-.62, 2.2)))
-                             - _Time.y * float2(2.6, 3.4);
-                float2 s, c;
-                sincos(phase, s, c);
-                float fade = saturate(1.4 - dot(p,p) * .035);
-                v.positionOS.y += dot(s, float2(.056, .027)) * fade;
-                float3 world = TransformObjectToWorld(v.positionOS);
+                OceanFrame wave = OceanSpectrum(p, _Time.y, _Swell_Height, _Swell_Length,
+                    _Swell_Speed, _Swell_Choppiness, _Swell_Irregularity, 0);
+                float3 world = TransformObjectToWorld(v.positionOS.xyz + wave.offset);
                 o.positionCS = TransformWorldToHClip(world);
                 o.toEye = GetCameraPositionWS() - world;
-                o.slope = -(c.x * half2(.078,.029) + c.y * half2(-.017,.059)) * fade;
+                half3 normal = TransformObjectToWorldNormal(cross(wave.dz, wave.dx));
+                o.normalCrest = half4(normal, wave.offset.y / max(.01, _Swell_Height));
                 o.uv = p.xyxy * float4(.21,.21,.78,.78) + _Time.y * float4(.024,.009,-.017,.032);
+
+                // The sky is already a cubemap. Sample it on the mesh instead
+                // of requesting a full-screen copy or a second scene camera.
+                UNITY_BRANCH if (_SkyParams.z > 0)
+                {
+                    float3 ray = reflect(-normalize(o.toEye), normal);
+                    ray.y = abs(ray.y);
+                    ray.xz = ray.xz * _SkyParams.x + float2(ray.z, -ray.x) * _SkyParams.y;
+                    o.sky = SAMPLE_TEXTURECUBE_LOD(_WaterSky, sampler_WaterSky, ray, 0).rgb * _SkyParams.z;
+                }
                 return o;
             }
 
@@ -65,18 +91,31 @@ Shader "Freeman/Gekkou Open Water"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 half2 a = UnpackNormal(SAMPLE_TEXTURE2D(_Water_Normal, sampler_Water_Normal, i.uv.xy)).xy;
                 half2 b = UnpackNormal(SAMPLE_TEXTURE2D(_Wave_Ripple_Normal, sampler_Wave_Ripple_Normal, i.uv.zw)).xy;
-                half2 slope = i.slope + .11h * a + .055h * b;
-                half3 n = TransformObjectToWorldNormal(half3(slope.x, 1, slope.y));
-                half3 v = normalize(i.toEye);
-                half grazing = 1 - saturate(dot(n, v));
+                half2 ripple = .042h * a + .022h * b;
+                float3 n = normalize(float3(i.normalCrest.xyz) + float3(ripple.x, 0, ripple.y));
+                float3 v = normalize(float3(i.toEye));
+                half grazing = 1 - saturate(dot(n,v));
                 half rim = grazing * grazing;
-                // Follow the authored light from the warm sunset to the white tree.
-                half warm = saturate(_MainLightColor.r - _MainLightColor.b);
-                half3 sky = lerp(half3(.016,.045,.074), half3(.14,.048,.036), warm);
-                half3 water = half3(.002,.006,.013) + sky * (.075h + rim * rim * .49h);
-                half glint = saturate(dot(reflect(-v, n), _MainLightPosition.xyz));
-                water += pow(glint, 128.0h) * min(_MainLightColor.rgb * .22h, 1.0h);
-                return half4(water, 1);
+                half3 water = half3(.0006h,.0025h,.0055h) + i.sky * (.015h + .135h * rim * rim);
+                half3 light = _MainLightColor.rgb;
+                // A UNorm foam map can lift the mask by at most .23. Keep
+                // derivatives outside the crest branch for stable mip selection.
+                float2 foamUV = i.uv.xy + .06h * b;
+                float2 du = ddx(foamUV), dv = ddy(foamUV);
+                UNITY_BRANCH if (i.normalCrest.w > .609h)
+                {
+                    half pattern = SAMPLE_TEXTURE2D_GRAD(_Water_Map, sampler_Water_Map, foamUV, du, dv).r;
+                    half foam = smoothstep(.84h, 1.52h, i.normalCrest.w + .23h * pattern);
+                    // Compress the sun's intensity without clipping its channels separately.
+                    half3 tint = light / max(1.0h, Max3(light.r, light.g, light.b));
+                    water += foam * (half3(.012h,.019h,.025h) + .083h * tint) * (.72h + .45h * pattern);
+                }
+
+                // Distinct glints break along the wave fronts. Use a full float
+                // dot product to keep the narrow specular lobe smooth on mobile.
+                float spec = saturate(dot(reflect(-v, n), _MainLightPosition.xyz));
+                water += pow(spec, 780.0) * light * .52h;
+                return half4(water * _Surface_Exposure, 1);
             }
             ENDHLSL
         }

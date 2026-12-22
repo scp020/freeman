@@ -5,7 +5,7 @@ using UnityEngine.UI;
 
 namespace Freeman
 {
-    // Allocated once per scene; note objects are reused for restarts and toggled by the song clock.
+    // The clock owns note state. Renderers only live in the visible window or its reuse pool.
     public sealed class RhythmStage
     {
         internal const float DialogHeightOffset = -.18f;
@@ -13,28 +13,45 @@ namespace Freeman
         sealed class View
         {
             public Transform Root;
-            public Vector3 Target;
+            public int Kind;
             public RhythmNoteVisuals.Head Head;
             public LineRenderer Trail;
             public Renderer HoldCursor;
             public IceHold Prism;
             public bool GoldHold;
-            public RhythmNoteVisuals.Animation Animation;
+
+            bool visible;
+
+            public void Show(bool value)
+            {
+                if (visible == value) return;
+                Root.gameObject.SetActive(value);
+                visible = value;
+            }
         }
         readonly RhythmGame game;
         readonly View[] views;
+        readonly RhythmNoteVisuals.Animation[] animations;
+        readonly System.Collections.Generic.Stack<View>[] pool = new System.Collections.Generic.Stack<View>[16];
+#if UNITY_EDITOR
+        bool capturePinned;
+#endif
+        internal int CreatedViews { get; private set; }
+        int firstNote, endNote;
         readonly Text title, message, hint;
         readonly TutorialDemo demo;
         float floorY;
         readonly Text caption;
         readonly CanvasGroup captionGroup;
         const float CaptionOpacity = .85f;
-        readonly PlayfieldWalls walls;
-        readonly GameObject resultsPanel;
-        readonly Material resultBacking;
-        readonly Text resultSong, resultScore, resultCombo, resultMeta, resultNotes;
-        readonly RankAssets ranks = new RankAssets();
-        readonly RankWord resultGrade;
+        PlayfieldWalls walls;
+        (Rect bounds, float floor, float eyes, float radius) wallLayout;
+        System.Collections.Generic.IEnumerator<int> stageSetup;
+        GameObject resultsPanel;
+        Material resultBacking;
+        Text resultSong, resultScore, resultCombo, resultMeta, resultNotes;
+        readonly RankAssets ranks = new RankAssets(incremental: true);
+        RankWord resultGrade;
         ResultGyroscope gyroscope;
         ResultWave lettersWave;
         static readonly Vector3 PanelHome = new Vector3(0, DialogHeightOffset, 1.55f);
@@ -61,7 +78,8 @@ namespace Freeman
         readonly IceHoldSkin holdSkin;
         internal bool UsesIce => skin != null;
         internal bool IsGold(int index, Judgement judgement) =>
-            judgement == Judgement.HoldComplete ? views[index].GoldHold : views[index].Head.Gold;
+            UsesIce && game.goldChords && game.Map.IsChordHead(index) &&
+            (judgement != Judgement.HoldComplete || game.Map.IsPairedHold(index));
         internal Material IceParticles => skin?.Shards;
         readonly float noteRadius, noteHeightOffset;
         readonly Color holdColor = new Color(.78f,.84f,.92f,1);
@@ -79,7 +97,6 @@ namespace Freeman
             if (skin != null) holdSkin = IceHoldSkin.Create();
             noteRadius = RhythmRoom.NoteRadius;
             noteHeightOffset = RhythmRoom.NoteHeightOffset;
-            float radiusScale = RhythmNoteVisuals.RadiusScale(noteRadius);
             Root = new GameObject("Freeman Playfield (Runtime)").transform;
             Root.SetParent(owner.transform, false);
             if (Application.isPlaying && !string.IsNullOrEmpty(game.Map.PerformanceScene))
@@ -88,7 +105,6 @@ namespace Freeman
                 performance = ChartPerformance.Create(game.Map, Root, game.Stride);
             floor = MakePrimitive("Ground reference grid", PrimitiveType.Plane, game.floorMaterial, Root);
             gridRenderer = floor.GetComponent<Renderer>();
-            if (!game.Map.HidePlayfieldWalls) walls = new PlayfieldWalls(Root, ranks: ranks);
             if (!game.ThirdPerson && game.head.TryGetComponent<Camera>(out var camera))
                 edgeGuide = new NoteEdgeGuide(camera);
             if (game.Map.Sphere?.Keys.Count > 1 || !game.Map.AudioEnd.HasValue)
@@ -121,37 +137,7 @@ namespace Freeman
                 performer = new TutorialFigure(actor, holdMaterial, .82f, faceForward: true);
             }
             views = new View[game.Map.Notes.Length];
-            for (int i = 0; i < views.Length; i++)
-            {
-                var note = game.Map.Notes[i];
-                bool flick = note.Swing.HasValue;
-                var material = RhythmNoteVisuals.MaterialFor(note,tap,this.flick);
-                var view = new View { Root = new GameObject("Note " + i + (note.RightHand ? " R" : " L")).transform };
-                view.Root.SetParent(Root, false);
-                // The stage moves in Auto Play, but each head is fixed in chart space.
-                view.Target = game.Map.WorldPosition(note, note.Beat, game.reach, game.Stride);
-                view.Root.localPosition = view.Target;
-                view.Head = new RhythmNoteVisuals.Head(view.Root, material, flick, noteRadius, skin,
-                    game.goldChords && game.Map.IsChordHead(i));
-                if (note.Hold.Length > 1)
-                {
-                    view.GoldHold = view.Head.Gold && game.Map.IsPairedHold(i);
-                    if (holdSkin != null)
-                    {
-                        view.Prism = new IceHold(holdSkin, view.Root, view.Head.DisplayRadius, flick, view.GoldHold);
-                        view.HoldCursor = view.Prism.Cursor;
-                    }
-                    else
-                    {
-                        view.HoldCursor = RhythmNoteVisuals.Shape("Hold cursor", view.Root, holdMaterial, false,
-                            .005f * radiusScale, view.Head.DisplayRadius);
-                        view.Trail = MakeLine("Hold ribbon", holdMaterial, view.Root,
-                            RhythmNoteVisuals.HoldRibbonWidthAt(noteRadius), 25);
-                    }
-                }
-                view.Root.gameObject.SetActive(false);
-                views[i] = view;
-            }
+            animations = new RhythmNoteVisuals.Animation[views.Length];
             var panel = new GameObject("Playback prompts", typeof(RectTransform), typeof(Canvas));
             // Prompts exist only for starting, pausing and resuming. The edge cue is drawn separately.
             panel.transform.SetParent(owner.head, false);
@@ -188,8 +174,52 @@ namespace Freeman
                 outline.effectDistance = new Vector2(1.5f, -1.5f);
             }
 
+            title.font = hint.font = message.font = songFont;
+            title.supportRichText = false;
+            if (game.TutorialPlaying || game.AutoPlaying)
+                title.text = (game.TutorialPlaying ? "新手教程   /   " : "自动演奏   /   ") + game.DisplayTitle;
+            stageSetup = BuildStage(songFont);
+            if (!game.MobilePresentation) while (!PrepareStage()) { }
+        }
+
+        internal void ShowLoading(bool show)
+        {
+            prompts.gameObject.SetActive(show);
+            if (!show) return;
+            message.text = "正在准备演奏";
+            hint.text = game.UsesRoom && !game.Map.AudioEnd.HasValue ? "B  返回选曲" : "";
+        }
+
+        internal bool AdvancePreparation()
+        {
+            if (!PrepareStage()) return false;
+            environment?.AdvancePreparation();
+            return !WaitingForScene;
+        }
+
+        bool PrepareStage()
+        {
+            if (stageSetup == null) return true;
+            double deadline = Time.realtimeSinceStartupAsDouble + .0015;
+            while (stageSetup.MoveNext())
+                if (game.MobilePresentation && Time.realtimeSinceStartupAsDouble >= deadline) return false;
+            stageSetup.Dispose();
+            stageSetup = null;
+            return true;
+        }
+
+        System.Collections.Generic.IEnumerator<int> BuildStage(Font songFont)
+        {
+            foreach (var step in ranks.LoadGlyphs()) yield return step;
+            if (!game.Map.HidePlayfieldWalls)
+            {
+                walls = new PlayfieldWalls(Root, ranks: ranks);
+                walls.Place(wallLayout.bounds, wallLayout.floor, wallLayout.eyes, wallLayout.radius);
+                yield return 0;
+            }
             resultsPanel = new GameObject("Freeman Results", typeof(RectTransform), typeof(Canvas));
-            resultsPanel.transform.SetParent(owner.head, false);
+            resultsPanel.SetActive(false);
+            resultsPanel.transform.SetParent(game.head, false);
             var resultsCanvas = resultsPanel.GetComponent<Canvas>();
             resultsCanvas.renderMode = RenderMode.WorldSpace;
             resultsCanvas.sortingOrder = 10;
@@ -248,6 +278,7 @@ namespace Freeman
             int[] bars = { 8, 17, 12, 6 };
             for (int i=0;i<bars.Length;i++) Bar("Equalizer",342+i*5,310,3,bars[i],mint);
 
+            yield return 0;
             var cover = game.music && !game.Map.AudioEnd.HasValue
                 ? Resources.Load<Texture2D>("FreemanSongs/" + (game.TutorialPlaying ? "Tutorial" : game.music.name) + "/Cover")
                 : null;
@@ -277,6 +308,7 @@ namespace Freeman
                 songX+264, 222, 528, 16, new Color32(155,171,201,255), left).supportRichText = false;
             resultMeta = Label("Run summary", "", 312, 240, 276, 22, gold, right);
 
+            yield return 0;
             resultGrade = new RankWord(ranks, resultsRect, "Final grade", new Vector2(-241, 83), 346, 146);
             Label("Score label", "得分", 113, 195, 206, 18, silver, left);
             resultScore = Label("Final score", "", 227, 105, 442, 110, new Color32(244,250,255,255), left);
@@ -296,6 +328,7 @@ namespace Freeman
             Color[] fills = { new Color32(18,41,65,221), new Color32(31,30,50,221), new Color32(20,32,51,221) };
             for (int row = 0; row < rowLabels.Length; row++)
             {
+                yield return 0;
                 float y = -136 - row * 45;
                 string name = rowLabels[row];
                 Bar(name + " row",0,y,900,40,fills[row]);
@@ -317,13 +350,76 @@ namespace Freeman
             Label("Result actions",ResultActions(),372,-307,158,17,new Color32(4,34,53,255));
             if (!game.TutorialPlaying && !game.AutoPlaying && game.UsesRoom && !game.Map.AudioEnd.HasValue)
                 Label("Return to start","回到起点后重试",16,-307,160,15,silver);
-            title.font = hint.font = message.font = songFont;
-            foreach (var label in resultsPanel.GetComponentsInChildren<Text>()) label.font = songFont;
-            resultSong.supportRichText = title.supportRichText = false;
-            if (game.TutorialPlaying || game.AutoPlaying)
-                title.text = (game.TutorialPlaying ? "新手教程   /   " : "自动演奏   /   ") + game.DisplayTitle;
-            resultsPanel.SetActive(false);
+            foreach (var label in resultsPanel.GetComponentsInChildren<Text>(true)) label.font = songFont;
+            resultSong.supportRichText = false;
         }
+
+        View Rent(int i)
+        {
+            if (views[i] != null) return views[i];
+            var note = game.Map.Notes[i];
+            bool swing = note.Swing.HasValue, hold = note.Hold.Length > 1;
+            bool gold = UsesIce && game.goldChords && game.Map.IsChordHead(i);
+            bool ribbon = gold && hold && game.Map.IsPairedHold(i);
+            int kind = (swing ? 1 : 0) | (hold ? 2 : 0) | (gold ? 4 : 0) | (ribbon ? 8 : 0);
+            var spare = pool[kind] ??= new System.Collections.Generic.Stack<View>();
+            if (!spare.TryPop(out var view))
+            {
+                view = new View { Kind = kind, Root = new GameObject("Note").transform, GoldHold = ribbon };
+                view.Root.gameObject.SetActive(false);
+                view.Root.SetParent(Root, false);
+                view.Head = new RhythmNoteVisuals.Head(view.Root, RhythmNoteVisuals.MaterialFor(note, tap, flick),
+                    swing, noteRadius, skin, gold);
+                if (hold && holdSkin != null)
+                {
+                    view.Prism = new IceHold(holdSkin, view.Root, view.Head.DisplayRadius, swing, ribbon);
+                    view.HoldCursor = view.Prism.Cursor;
+                }
+                else if (hold)
+                {
+                    view.HoldCursor = RhythmNoteVisuals.Shape("Hold cursor", view.Root, holdMaterial, false,
+                        .005f * RhythmNoteVisuals.RadiusScale(noteRadius), view.Head.DisplayRadius);
+                    view.Trail = MakeLine("Hold ribbon", holdMaterial, view.Root,
+                        RhythmNoteVisuals.HoldRibbonWidthAt(noteRadius), 25);
+                }
+                CreatedViews++;
+            }
+#if UNITY_EDITOR || UNITY_STANDALONE || DEVELOPMENT_BUILD
+            view.Root.name = "Note " + i + (note.RightHand ? " R" : " L");
+#endif
+            view.Root.localPosition = game.Judge.Target(i);
+            if (view.Prism != null)
+            {
+                var rotation = RhythmNoteVisuals.Rotation(game.Map, note, note.Beat, game.reach);
+                view.Prism.Prepare(game.Judge.Path(i), rotation * Vector3.forward);
+            }
+            return views[i] = view;
+        }
+
+        void Recycle(int index)
+        {
+            var view = views[index];
+            if (view == null) return;
+            view.Show(false);
+#if UNITY_EDITOR
+            if (capturePinned) return;
+#endif
+#if UNITY_EDITOR || UNITY_STANDALONE || DEVELOPMENT_BUILD
+            view.Root.name = "Pooled note";
+#endif
+            view.Prism?.Recycle();
+            pool[view.Kind].Push(view);
+            views[index] = null;
+        }
+
+#if UNITY_EDITOR
+        // The desktop frame probes retain references while seeking across the chart.
+        internal void PinCaptureNotes()
+        {
+            capturePinned = true;
+            for (int i = 0; i < views.Length; i++) Rent(i);
+        }
+#endif
 
         string ResultActions()
         {
@@ -336,11 +432,14 @@ namespace Freeman
 
         public void OnJudged(int index, Judgement judgement, double songSeconds)
         {
-            views[index].Animation.OnJudged(judgement,songSeconds);
+            firstNote = System.Math.Min(firstNote, index);
+            endNote = System.Math.Max(endNote, index + 1);
+            animations[index].OnJudged(judgement,songSeconds);
         }
 
         public void ResetAnimations()
         {
+            firstNote = endNote = 0;
             walked = 0;
             lastActorBeat = double.NaN;
             performance?.Hide();
@@ -348,21 +447,15 @@ namespace Freeman
             gridRenderer.forceRenderingOff = false;
             gyroscope?.Hide();
             lettersWave?.Hide();
-            resultsPanel.transform.SetLocalPositionAndRotation(PanelHome, Quaternion.identity);
-            resultsPanel.SetActive(false);
-            prompts.gameObject.SetActive(true);
-            for (int i = 0; i < views.Length; i++)
+            if (resultsPanel)
             {
-                var view = views[i];
-                if (view.Prism != null)
-                {
-                    var note = game.Map.Notes[i];
-                    var rotation = RhythmNoteVisuals.Rotation(game.Map, note, note.Beat, game.reach);
-                    view.Prism.Prepare(game.Judge.Path(i), rotation * Vector3.forward);
-                }
-                view.Animation = default;
-                view.Root.gameObject.SetActive(false);
+                resultsPanel.transform.SetLocalPositionAndRotation(PanelHome, Quaternion.identity);
+                resultsPanel.SetActive(false);
             }
+            prompts.gameObject.SetActive(true);
+            for (int i = views.Length - 1; i >= 0; i--) Recycle(i);
+            System.Array.Clear(animations, 0, animations.Length);
+            if (views.Length > 0 && game.Judge.Ready && !game.MobilePresentation) Rent(0);
         }
 
         public static Pose PlayfieldPose(Beatmap map, Vector3 headPosition, float headYaw, double startSeconds, float reach)
@@ -448,7 +541,8 @@ namespace Freeman
             float side = RhythmRoomArea.GroundCells * game.Stride;
             // In the workshop the chart origin is the floor, not the player's eyes.
             float eyes = game.Map.AudioEnd.HasValue ? game.head.position.y : pose.position.y + .05f;
-            walls?.Place(clip ?? VirtualWalls(side), floorHeight, eyes, clip.HasValue ? RhythmRoomArea.CornerRadius : 0);
+            wallLayout = (clip ?? VirtualWalls(side), floorHeight, eyes, clip.HasValue ? RhythmRoomArea.CornerRadius : 0);
+            walls?.Place(wallLayout.bounds, floorHeight, eyes, wallLayout.radius);
             if (game.TutorialPlaying || side <= .0001f)
             {
                 floor.gameObject.SetActive(false);
@@ -484,6 +578,13 @@ namespace Freeman
             bool active = game.State == SessionState.Playing || game.State == SessionState.Paused;
             double seconds = songSeconds ?? game.SongSeconds;
             double beat = game.Map.SecondsToBeat(seconds);
+            if (seconds < RenderSeconds)
+            {
+                // Return the old window back-to-front so repeated seeks can reuse
+                // the same head for the same cue, including simultaneous chords.
+                for (int i = endNote - 1; i >= firstNote; i--) Recycle(i);
+                firstNote = endNote = 0;
+            }
             RenderSeconds = seconds;
             if (autoHands != null) RenderAutoHands(beat, active);
             performance?.Render(seconds, active);
@@ -503,15 +604,48 @@ namespace Freeman
             if (game.State == SessionState.Finished && resultsPanel.activeSelf) return;
             var edges = edgeGuide != null && game.State == SessionState.Playing && lesson == null
                 ? edgeGuide.BeginFrame(Root, game.NoteApproachSeconds) : default;
-            for (int i = 0; i < views.Length; i++)
+            double lead = game.NoteApproachSeconds;
+            double approach = game.Map.ApproachSeconds;
+            var states = game.Judge.States;
+            // Both chart loaders sort heads by beat. On a seek, also visit
+            // the old window once so no previously visible notes are left on.
+            int previousEnd = endNote;
+            endNote = firstNote;
+            double horizon = lead * NoteEdgeGuide.FadeStart;
+            bool canPrepare = true;
+            for (int i = firstNote; i < views.Length; i++)
             {
-                var view = views[i]; var note = game.Map.Notes[i]; var state = game.Judge.States[i];
-                double until = game.Map.BeatToSeconds(note.Beat) - seconds;
-                edges.Include(state, until, view.Target);
-                if (active && state == NoteState.Pending && until <= game.NoteApproachSeconds)
-                    view.Animation.BeginApproach(until);
-                var frame = RhythmNoteVisuals.Evaluate(until,game.Map.ApproachSeconds,seconds,view.Animation,note.Swing.HasValue,game.NoteApproachSeconds);
-                float holdOpacity = RhythmNoteVisuals.HoldOpacity(game.Map.BeatToSeconds(note.EndBeat)-seconds,game.Map.ApproachSeconds);
+                var state = states[i];
+                double until = game.Judge.HeadTime(i) - seconds;
+                if (i >= previousEnd && (!active || until > horizon)) break;
+                if (active && (until <= horizon || state != NoteState.Pending)) endNote = i + 1;
+                var target = game.Judge.Target(i);
+                edges.Include(state, until, target);
+                ref var animation = ref animations[i];
+                if (!active || (!animation.HasHeadResult && until > lead && state == NoteState.Pending))
+                {
+                    if (!active || until > horizon) Recycle(i);
+                    else
+                    {
+                        views[i]?.Show(false);
+                        if (views[i] == null && canPrepare) { Rent(i); canPrepare = false; }
+                    }
+                    continue;
+                }
+                var note = game.Map.Notes[i];
+                double endSeconds = game.Map.BeatToSeconds(note.EndBeat);
+                if (animation.HasHeadResult && state != NoteState.Holding &&
+                    seconds - animation.HeadSeconds > approach * RhythmNoteVisuals.ExitFraction &&
+                    (note.Hold.Length < 2 || seconds - endSeconds > RhythmJudge.HoldGraceSeconds))
+                {
+                    Recycle(i);
+                    if (i == firstNote) firstNote++;
+                    continue;
+                }
+                if (state == NoteState.Pending && until <= lead)
+                    animation.BeginApproach(until);
+                var frame = RhythmNoteVisuals.Evaluate(until, approach, seconds, animation, note.Swing.HasValue, lead);
+                float holdOpacity = RhythmNoteVisuals.HoldOpacity(endSeconds - seconds, approach);
                 bool manualHold = state == NoteState.Holding && !game.AutomaticHits;
                 if (manualHold) holdOpacity = Mathf.Max(holdOpacity, .35f);
                 bool holdCursor = RhythmNoteVisuals.ShowHoldCursor(note,state) && holdOpacity > 0;
@@ -520,11 +654,11 @@ namespace Freeman
                 // An untouched tail fades out during the existing catch-up window.
                 float tailAlpha = !game.AutomaticHits && state == NoteState.Hit && path?.Flicks is { Cleared: false }
                     ? Mathf.Clamp01((float)(1 - (seconds - path.End) / RhythmJudge.HoldGraceSeconds)) : 0;
-                bool visible = active && (frame.Visible || holdCursor || manualHold || tailAlpha > 0);
-                view.Root.gameObject.SetActive(visible);
-                if (!visible) continue;
+                bool visible = frame.Visible || holdCursor || manualHold || tailAlpha > 0;
+                if (!visible) { views[i]?.Show(false); continue; }
+                var view = Rent(i);
+                view.Show(true);
                 view.Head.Draw(frame, opacityBlock);
-                Vector3 target = view.Target;
                 view.Head.Glyph.localRotation = RhythmNoteVisuals.Rotation(game.Map,note,note.Beat,game.reach);
                 view.Head.Glyph.localPosition = RhythmNoteVisuals.ExitOffset(game.Map,note,frame,game.reach);
                 if (view.HoldCursor != null)
@@ -545,7 +679,7 @@ namespace Freeman
                         float fade = Mathf.Clamp01((float)((path.End - seconds) / (.14 * game.NoteApproachSeconds)));
                         float opacity = state == NoteState.Pending ? frame.Alpha : state == NoteState.Hit ? tailAlpha :
                             manualHold ? Mathf.Max(.35f, fade) : fade;
-                        float contact = holdOpacity * Mathf.Clamp01((float)(seconds - view.Animation.HeadSeconds) / .032f);
+                        float contact = holdOpacity * Mathf.Clamp01((float)(seconds - animation.HeadSeconds) / .032f);
                         view.Prism.Draw(from, to, (float)(seconds - path.Start), (float)game.NoteApproachSeconds,
                             draw ? opacity : 0, contact, opacityBlock);
                     }
@@ -688,7 +822,10 @@ namespace Freeman
 
         public void Dispose()
         {
-            foreach (var view in views) view.Prism?.Dispose();
+            stageSetup?.Dispose();
+            foreach (var view in views) view?.Prism?.Dispose();
+            foreach (var spare in pool)
+                if (spare != null) foreach (var view in spare) view.Prism?.Dispose();
             holdSkin?.Dispose();
             environment?.Dispose();
             performance?.Dispose();

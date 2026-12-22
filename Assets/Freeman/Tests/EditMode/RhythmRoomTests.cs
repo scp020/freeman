@@ -138,6 +138,182 @@ namespace Freeman.Tests
         }
 
         [UnityTest]
+        public IEnumerator LobbyCanBeCancelledDuringSetupAndEnteredAgain()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var game = CreateRoomGame();
+            game.enabled = false;
+            game.MobilePresentation = true;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var room = (RhythmRoom)typeof(RhythmGame).GetField("room", flags).GetValue(game);
+            room.SetApplicationPaused(false);
+            void Tick(bool confirm = false, bool back = false)
+            {
+                room.AdvanceBackground(.02f);
+                room.Update(confirm, back, false, default);
+            }
+            game.head.position = Vector3.up * 1.65f;
+            Tick();
+            Tick(true);
+            SettleBackground(room);
+            Tick(true);
+            Tick(true);
+            game.head.position += Vector3.right * 20;
+            Tick(true);
+            game.head.position += Vector3.forward * 20;
+            Tick(true);
+            Tick(true);
+            Assert.True(room.InLobby);
+            Transform Hall() => game.transform.Find("Freeman Room (Runtime)/Selection hall");
+            Assert.IsNull(Hall());
+            int frames = 0;
+            while (!Hall() && ++frames < 300) { Tick(); yield return null; }
+            Assert.IsNotNull(Hall());
+            Assert.False(Hall().gameObject.activeSelf);
+            Tick(back: true);
+            Assert.True(room.MenuVisible);
+            yield return null;
+            Assert.IsNull(Hall());
+            Tick();
+            Tick(true);
+            Assert.True(room.InLobby);
+            frames = 0;
+            while ((!Hall() || !Hall().gameObject.activeSelf) && ++frames < 300) { Tick(); yield return null; }
+            Assert.True(Hall() && Hall().gameObject.activeSelf);
+            Assert.That(game.transform.Find("Freeman Room (Runtime)/Song posters").childCount, Is.EqualTo(6));
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator CancelledGekkouLoadDoesNotSurviveImmediateReselection()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var game = CreateRoomGame();
+            game.enabled = false;
+            game.MobilePresentation = true;
+            game.head.position = Vector3.up * 1.65f;
+            Assert.True(RhythmRoomArea.TryMeasure(Vector3.zero, Vector3.right * 8,
+                new Vector3(8, 0, 10), out var area));
+            var map = Load("Gekkou", "freedom");
+            var clip = Resources.Load<AudioClip>("FreemanSongs/Gekkou/Gekkou");
+            int initialScenes = UnityEngine.SceneManagement.SceneManager.sceneCount;
+            void Select() => Assert.True(game.StartRoomChart(map, clip, map.Title, .4f, .7f,
+                area, area.Area.center, 1.65f));
+            Select();
+            game.LeaveRoomChart();
+            Select();
+            double deadline = Time.realtimeSinceStartupAsDouble + 60;
+            while (!game.AdvancePreparation())
+            {
+                Assert.LessOrEqual(UnityEngine.SceneManagement.SceneManager.sceneCount, initialScenes + 1);
+                Assert.Less(Time.realtimeSinceStartupAsDouble, deadline);
+                yield return null;
+            }
+            var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(map.PerformanceScene);
+            Assert.True(scene.isLoaded);
+            var set = scene.GetRootGameObjects().Single(o => o.name == "GekkouPerformance");
+            Assert.False(set.activeSelf);
+            var street = set.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh)
+                .Where(m => m && m.name == "Gekkou street").Distinct().ToArray();
+            Assert.IsTrue(street.All(m => !m.isReadable));
+            Debug.Log($"[Freeman] Gekkou retry, {street.Length} combined street meshes");
+            game.LeaveRoomChart();
+            while (UnityEngine.SceneManagement.SceneManager.sceneCount != initialScenes)
+            {
+                Assert.Less(Time.realtimeSinceStartupAsDouble, deadline);
+                yield return null;
+            }
+            yield return null;
+            Assert.IsTrue(!set && street.All(m => !m));
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
+        public IEnumerator StagedSelectionReusesViewsAndReleasesMeshesOnCancellationAndExit()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var game = CreateRoomGame();
+            game.enabled = false;
+            game.MobilePresentation = true;
+            game.head.position = Vector3.up * 1.65f;
+            Assert.True(RhythmRoomArea.TryMeasure(Vector3.zero, Vector3.right * 8,
+                new Vector3(8, 0, 10), out var area));
+            var map = Load("Meinichi", "liberity");
+            var clip = Resources.Load<AudioClip>("FreemanSongs/Meinichi/Meinichi");
+            Assert.AreEqual(AudioClipLoadType.Streaming, clip.loadType);
+            RhythmStage Select()
+            {
+                Assert.True(game.StartRoomChart(map, clip, map.Title, .4f, .7f, area, area.Area.center, 1.65f));
+                Assert.True(game.WaitingForPerformance);
+                Assert.False(game.Judge.Ready);
+                return (RhythmStage)typeof(RhythmGame).GetField("stage", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(game);
+            }
+            var cancelled = Select();
+            Assert.AreEqual(0, cancelled.CreatedViews);
+            Assert.False(game.AdvancePreparation());
+            int slices = 0;
+            while (game.HitFeedback == null)
+            {
+                Assert.False(game.AdvancePreparation());
+                Assert.Less(++slices, 256);
+            }
+            Assert.That(game.transform.Find("Freeman Hit Feedback (Runtime)").childCount, Is.InRange(1, 4));
+            game.LeaveRoomChart();
+            yield return null;
+            Assert.IsTrue(!cancelled.Root);
+            Assert.IsNull(game.Judge);
+            Assert.IsNull(game.HitFeedback);
+            Assert.IsNull(game.music);
+
+            var stage = Select();
+            var judge = game.Judge;
+            int steps = 0;
+            while (!game.AdvancePreparation())
+            {
+                Assert.AreEqual(-game.countdownSeconds, game.SongSeconds);
+                Assert.IsFalse(game.GetComponent<AudioSource>().isPlaying);
+                Assert.Less(++steps, 256);
+            }
+            Assert.AreSame(judge, game.Judge);
+            Assert.True(judge.Ready);
+            game.SendMessage("StartCountdown");
+            double finish = map.BeatToSeconds(map.EndBeat) + 1;
+            for (double t = -1; t <= finish; t += .1)
+            {
+                game.RecordingFrameSeconds = t;
+                judge.StepAutoplay(t);
+                stage.Render(default, default, t);
+            }
+            Assert.AreEqual(map.Notes.Length, judge.MaxCombo);
+            Assert.Less(stage.CreatedViews, map.Notes.Length / 4);
+            var meshes = stage.Root.GetComponentsInChildren<MeshFilter>(true)
+                .Select(f => f.sharedMesh).Where(m => m && m.name == "Ice Hold").Distinct().ToArray();
+            if (stage.UsesIce) Assert.IsNotEmpty(meshes);
+            Debug.Log($"[Freeman] {map.Title} {map.Notes.Length} notes, {stage.CreatedViews} views, {meshes.Length} Hold meshes");
+            int allocated = stage.CreatedViews;
+            game.ScheduleSong();
+            Assert.AreNotSame(judge, game.Judge);
+            while (!game.AdvancePreparation()) Assert.Less(++steps, 512);
+            game.SendMessage("StartCountdown");
+            for (double t = -1; t < 20; t += .1)
+            {
+                game.RecordingFrameSeconds = t;
+                game.Judge.StepAutoplay(t);
+                stage.Render(default, default, t);
+            }
+            Assert.AreEqual(allocated, stage.CreatedViews);
+            game.LeaveRoomChart();
+            yield return null;
+            Assert.IsTrue(!stage.Root);
+            Assert.IsTrue(meshes.All(m => !m), "A pooled Hold still owns a native mesh");
+            Assert.IsFalse(game.GetComponent<AudioSource>().clip);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator OrdinarySongsKeepTheirRoundedWallsAndLiveScores()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -1885,11 +2061,11 @@ namespace Freeman.Tests
             double start = map.BeatToSeconds(hold.Beat), end = map.BeatToSeconds(hold.EndBeat);
             judge.Step(start, RhythmTests.TapAt(origin), default);
             Assert.That(chain.Consumed, Is.EqualTo(3));
+            stage.Render(default, default, start);
             var root = playfield.Find($"Note {index} {(hold.RightHand ? "R" : "L")}");
             var bright = root.Find("Hold ribbon").GetComponent<Renderer>();
             Vector3 StartPoint() => bright is LineRenderer line ? line.GetPosition(0)
                 : bright.GetComponent<MeshFilter>().sharedMesh.vertices[0];
-            stage.Render(default, default, start);
             Assert.IsTrue(bright.enabled);
             Assert.That(Vector3.Distance(StartPoint(), CutAfter(0)), Is.LessThan(.005f));
             judge.Step(start + .04, new HandSample(true, firstStep, origin, .04f), default);

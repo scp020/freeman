@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Haptics;
 using UnityEngine.XR.Interaction.Toolkit.Interactors.Visuals;
 
@@ -34,6 +35,10 @@ namespace Freeman
 
         internal bool RoomPreview => Application.isEditor && previewRoom;
         internal bool UsesRoom => room != null;
+        internal bool MobilePresentation { get; set; }
+#if UNITY_EDITOR
+        public void PinCaptureNotes() => stage.PinCaptureNotes();
+#endif
         internal float Stride => UsesRoom ? stride : reach;
         internal string DisplayTitle { get; private set; }
 
@@ -81,6 +86,13 @@ namespace Freeman
         double dspStart, frozenSeconds;
         bool waitingToStart;
         internal bool WaitingForPerformance => waitingToStart;
+        GripInput grips;
+        GekkouBudget background;
+        Func<double, Matrix4x4> toChart;
+        Beatmap.TrailPose visualPose;
+        Matrix4x4 chartBasis;
+        bool Streaming => grips != null && State == SessionState.Playing && !AutomaticHits &&
+            !waitingToStart && !RecordingFrameSeconds.HasValue;
         double judgingSeconds;
         bool judging;
         float feedbackUntil;
@@ -89,6 +101,7 @@ namespace Freeman
 
         void Awake()
         {
+            MobilePresentation = Application.isMobilePlatform;
             try
             {
                 if (!head || !leftController || !rightController)
@@ -163,6 +176,9 @@ namespace Freeman
         {
             room?.SetApplicationPaused(false);
             actions?.Enable();
+            grips = new GripInput(leftController, rightController);
+            toChart = ChartAt;
+            InputSystem.onAfterUpdate += AfterInput;
             // Direct-contact rhythm targets do not use the XRI distant-selection beams.
             foreach (var controller in new[] { leftController, rightController })
             {
@@ -179,6 +195,9 @@ namespace Freeman
             room?.SetApplicationPaused(true);
             if (State == SessionState.Playing) TogglePause();
             HitFeedback?.ClearEffects();
+            InputSystem.onAfterUpdate -= AfterInput;
+            grips?.Dispose();
+            grips = null;
             actions?.Disable();
             foreach (var visual in hiddenRayVisuals) if (visual != null) visual.enabled = true;
             foreach (var line in hiddenRays) if (line != null) line.enabled = true;
@@ -221,8 +240,9 @@ namespace Freeman
         {
             if (Judge != null) Judge.Judged -= OnJudged;
             // The chart sets the Hold hit horizon. Player-selected lead time only changes presentation.
-            Judge = new RhythmJudge(Map, reach, Stride);
+            Judge = new RhythmJudge(Map, reach, Stride, incremental: MobilePresentation);
             Judge.Judged += OnJudged;
+            ReleaseBudget();
             stage?.ResetAnimations();
             HitFeedback?.ResetSession();
             ResetHandVelocityHistory();
@@ -231,7 +251,7 @@ namespace Freeman
         public void StartSong()
         {
             if (UsesRoom || State == SessionState.Error || Map == null) return;
-            if (music.loadState != AudioDataLoadState.Loaded)
+            if (music.loadType != AudioClipLoadType.Streaming && music.loadState != AudioDataLoadState.Loaded)
             { Feedback = "AUDIO LOADING - PRESS ENTER AGAIN"; music.LoadAudioData(); return; }
             stage.Recenter();
             ScheduleSong();
@@ -244,22 +264,28 @@ namespace Freeman
             if (!UsesRoom) DisplayTitle = map.Title;
             Map = map; music = clip; audioSource.clip = clip;
             NoteApproachSeconds = approachSeconds ?? map.ApproachSeconds;
-            if (clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
+            if (clip.loadType != AudioClipLoadType.Streaming && clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
             stage = new RhythmStage(this);
+            if (!MobilePresentation) CreateFeedback();
+            ResetJudge();
+            frozenSeconds = -countdownSeconds;
+        }
+
+        void CreateFeedback()
+        {
             var shards = stage.IceParticles;
             HitFeedback = new RhythmHitFeedback(Map, reach, stage.Root, transform, shards ? shards : hitParticleMaterial,
                 stage.UsesIce ? IceNoteSkin.Blue : leftMaterial.GetColor("_BaseColor"),
                 stage.UsesIce ? IceNoteSkin.Pink : rightMaterial.GetColor("_BaseColor"), hitFeedbackSettings,
-                AutomaticHits ? null : Haptics, Stride, stageLocal: AutoPlaying, iceShards: shards != null);
-            ResetJudge();
-            frozenSeconds = -countdownSeconds;
+                AutomaticHits ? null : Haptics, Stride, stageLocal: AutoPlaying, iceShards: shards != null,
+                incremental: MobilePresentation);
         }
 
         internal bool StartRoomChart(Beatmap map, AudioClip clip, string title, float stepMetres, float armLength,
             RhythmRoomArea area, Vector2 anchor, float eyeHeight, double? approachSeconds = null, bool tutorial = false,
             AutoPlayOptions options = default)
         {
-            if (clip.loadState != AudioDataLoadState.Loaded)
+            if (clip.loadType != AudioClipLoadType.Streaming && clip.loadState != AudioDataLoadState.Loaded)
             {
                 if (clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
                 return false;
@@ -269,7 +295,7 @@ namespace Freeman
             TutorialPlaying = tutorial;
             LoadChart(map, clip, tutorial ? null : approachSeconds);
             if (!AutoPlaying || ThirdPerson) stage.Place(area.PlayfieldPose(map, anchor, stride, eyeHeight), area);
-            ScheduleSong();
+            BeginSong(false);
             return true;
         }
 
@@ -278,32 +304,59 @@ namespace Freeman
             audioSource.Stop(); audioSource.clip = null;
             hitAudioSource.Stop();
             ReleaseChart();
+            music = null;
             State = SessionState.Ready;
         }
 
         void ReleaseChart()
         {
+            grips?.Stop();
             waitingToStart = false;
             if (Judge != null) Judge.Judged -= OnJudged;
             Judge = null;
             HitFeedback?.Dispose(); HitFeedback = null;
+            ReleaseBudget();
             stage?.Dispose(); stage = null;
             autoPlay = default;
             TutorialPlaying = false;
             Map = null;
         }
 
-        internal void ScheduleSong()
+        void ReleaseBudget()
+        {
+            background?.Dispose();
+            background = null;
+        }
+
+        internal void ScheduleSong() => BeginSong(true);
+
+        void BeginSong(bool restart)
         {
             hitAudioSource.Stop();
             audioSource.Stop();
             if (AutoPlaying && !ThirdPerson) stage.Recenter();
-            ResetJudge();
+            if (restart) ResetJudge();
             State = SessionState.Playing;
             frozenSeconds = -countdownSeconds;
-            waitingToStart = stage.WaitingForScene;
+            waitingToStart = MobilePresentation || stage.WaitingForScene;
             if (waitingToStart) Feedback = "正在加载演出";
             else StartCountdown();
+        }
+
+        // Never enter the input or DSP timeline while only part of a chart is ready.
+        internal bool AdvancePreparation()
+        {
+            if (!Judge.Ready)
+            {
+                double deadline = Time.realtimeSinceStartupAsDouble + .0015;
+                do Judge.Prepare(8);
+                while (!Judge.Ready && Time.realtimeSinceStartupAsDouble < deadline);
+                return false;
+            }
+            if (HitFeedback == null) CreateFeedback();
+            if (!HitFeedback.PrepareBursts(4)) return false;
+            if (!stage.AdvancePreparation()) return false;
+            return music.loadType == AudioClipLoadType.Streaming || music.loadState == AudioDataLoadState.Loaded;
         }
 
         void StartCountdown()
@@ -312,6 +365,7 @@ namespace Freeman
             dspStart = AudioSettings.dspTime + countdownSeconds;
             ScheduleAudio(0, dspStart);
             ScheduleRecordingTrack(-countdownSeconds);
+            StartInput();
             Feedback = "GET READY";
         }
 
@@ -327,8 +381,9 @@ namespace Freeman
         {
             if (State == SessionState.Playing)
             {
-                ResetHandVelocityHistory();
                 frozenSeconds = SongSeconds;
+                if (Streaming) PumpInput(frozenSeconds);
+                ResetHandVelocityHistory();
                 hitAudioSource.Stop();
                 if (frozenSeconds < 0) audioSource.Stop(); else audioSource.Pause();
                 State = SessionState.Paused;
@@ -354,7 +409,75 @@ namespace Freeman
                 else audioSource.UnPause();
                 ScheduleRecordingTrack(frozenSeconds);
                 State = SessionState.Playing;
+                StartInput();
             }
+        }
+
+        void StartInput()
+        {
+            if (!Streaming) return;
+            if (AutoPlaying) FollowStage(SongSeconds);
+            chartBasis = stage.Root.worldToLocalMatrix;
+            grips.Start(SongSeconds, Time.realtimeSinceStartupAsDouble);
+        }
+
+        void FollowStage(double seconds)
+        {
+            double beat = Map.SecondsToBeat(seconds);
+            stage.FollowPlayer(beat);
+            visualPose = Map.TrailAt(beat);
+            chartBasis = stage.Root.worldToLocalMatrix;
+        }
+
+        // Reconstruct FollowPlayer's inverse at the event beat without moving
+        // a single visual transform during catch-up. Both ends of each stroke
+        // use the same chart frame, so automatic turns cannot cause a hit.
+        Matrix4x4 ChartAt(double seconds)
+        {
+            if (!AutoPlaying) return chartBasis;
+            return MovingChart(chartBasis, visualPose, Map.TrailAt(Map.SecondsToBeat(seconds)), Stride, AutomaticTurn);
+        }
+
+        internal static Matrix4x4 MovingChart(Matrix4x4 basis, Beatmap.TrailPose visual, Beatmap.TrailPose sample,
+            float stride, bool turn)
+        {
+            var yaw = turn ? Quaternion.Euler(0, (float)(sample.Heading - visual.Heading), 0) : Quaternion.identity;
+            return Matrix4x4.TRS(sample.Position(stride), yaw, Vector3.one) *
+                Matrix4x4.Translate(-visual.Position(stride)) * basis;
+        }
+
+        void Update()
+        {
+            // Let the menu own transitions. Otherwise publish gameplay events
+            // before the room, animation graph and background do their work.
+            if (!Streaming || pause.WasPressedThisFrame() || restart.WasPressedThisFrame() ||
+                returnHome.WasPressedThisFrame() || openWorkshop.WasPressedThisFrame() ||
+                (UsesRoom && (room.MenuVisible || room.WorkshopActive || room.InLobby))) return;
+            PumpInput(SongSeconds);
+        }
+
+        void AfterInput()
+        {
+            if (InputState.currentUpdateType == InputUpdateType.BeforeRender && Streaming &&
+                (!UsesRoom || !(room.MenuVisible || room.WorkshopActive || room.InLobby))) PumpInput(SongSeconds);
+        }
+
+        void PumpInput(double time)
+        {
+            double realtime = Time.realtimeSinceStartupAsDouble;
+            if (stage.Root.worldToLocalMatrix != chartBasis)
+            {
+                chartBasis = stage.Root.worldToLocalMatrix;
+                grips.Reset(realtime);
+            }
+            grips.Sync(time, realtime);
+            judgingSeconds = time;
+            judging = true;
+            try
+            {
+                if (grips.Queue.Drain(Judge, time, toChart) > 0) HitFeedback.FlushHaptics(realtime, Judge);
+            }
+            finally { judging = false; }
         }
 
         void LateUpdate()
@@ -408,25 +531,29 @@ namespace Freeman
             else if (!RecordingAutoplay && pause.WasPressedThisFrame()) TogglePause();
 
             if (stage == null) return;
-            if (waitingToStart && State == SessionState.Playing)
+            if (waitingToStart)
             {
-                if (stage.WaitingForScene)
-                {
-                    stage.Render(default, default, frozenSeconds);
-                    return;
-                }
+                if (State != SessionState.Playing) { stage.ShowLoading(false); return; }
+                if (!AdvancePreparation()) { stage.ShowLoading(true); return; }
                 StartCountdown();
             }
             double time = SongSeconds;
-            if (AutoPlaying && !ThirdPerson) stage.FollowPlayer(Map.SecondsToBeat(time));
+            if (AutoPlaying && !ThirdPerson) FollowStage(time);
             if (AutoPlaying && AutomaticHits)
             {
                 LeftTracked = RightTracked = false;
                 AdvanceStage(default, default, time);
                 return;
             }
-            // DSP time can advance in audio-buffer steps. Pose velocity uses frame time,
-            // while all song timing and judgement windows stay on the DSP clock.
+            if (Streaming)
+            {
+                PumpInput(time);
+                LeftTracked = ControllerTracked(0, leftController);
+                RightTracked = ControllerTracked(1, rightController);
+                AdvanceStage(default, default, time);
+                return;
+            }
+            // Deterministic frame-stepped recording and non-playing preview.
             float dt = Time.unscaledDeltaTime;
             var left = ReadHand(0, leftController, dt);
             var right = ReadHand(1, rightController, dt);
@@ -442,7 +569,7 @@ namespace Freeman
             HitFeedback.Advance(time);
             if (State == SessionState.Playing)
             {
-                if (!AutomaticHits)
+                if (!AutomaticHits && !Streaming)
                 {
                     judgingSeconds = time; judging = true;
                     try
@@ -453,19 +580,36 @@ namespace Freeman
                     finally { judging = false; }
                     HitFeedback.FlushHaptics(Time.unscaledTimeAsDouble, Judge);
                 }
-                else HitFeedback.ClearPendingHaptics();
+                else if (AutomaticHits) HitFeedback.ClearPendingHaptics();
                 bool playOutro = !TutorialPlaying && (PlayThroughAudio || !string.IsNullOrEmpty(Map.PerformanceScene));
                 if (time > Map.BeatToSeconds(Map.EndBeat) + .65 && (!playOutro || time >= music.length))
                 {
                     frozenSeconds = time;
                     if (!TutorialPlaying) audioSource.Stop();
+                    grips?.Stop();
                     State = SessionState.Finished;
                     Feedback = "演奏完成";
                     if (!TutorialPlaying) room?.RecordPerformance();
                 }
                 else if (Time.unscaledTime > feedbackUntil) Feedback = time < Map.OffsetSeconds ? "GET READY" : "";
             }
+            bool mobileSet = MobilePresentation && time >= 0 &&
+                (State == SessionState.Playing || State == SessionState.Paused) &&
+                Map.PerformanceScene != null && Map.PerformanceScene.EndsWith("/Gekkou_Env.unity", StringComparison.Ordinal);
+            // Restore the set's defaults before PerformanceView restores the lobby.
+            if (!mobileSet && background != null) ReleaseBudget();
             stage.Render(left, right, time);
+            if (mobileSet)
+            {
+                if (background == null && head.Find("Gekkou gameplay depth"))
+                {
+                    var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(Map.PerformanceScene);
+                    if (scene.IsValid() && scene.isLoaded)
+                        foreach (var root in scene.GetRootGameObjects())
+                            if (root.name == "GekkouPerformance") background = new GekkouBudget(head.GetComponent<Camera>(), root.transform);
+                }
+                if (State == SessionState.Playing) background?.Advance(Time.unscaledDeltaTime);
+            }
         }
 
         HandSample ReadHand(int i, Transform controller, float dt)
@@ -495,6 +639,7 @@ namespace Freeman
 
         void ResetHandVelocityHistory()
         {
+            grips?.Stop();
             for (int index = 0; index < velocityAverages.Length; index++)
             {
                 velocityAverages[index].Reset();
@@ -560,11 +705,13 @@ namespace Freeman
                 Judgement.HoldStart => "HOLD",
                 Judgement.HoldComplete => "PERFECT",
                 Judgement.HoldBreak => "HOLD BREAK",
-                _ => judgement.ToString().ToUpperInvariant()
+                Judgement.Perfect => "PERFECT",
+                Judgement.Good => "GOOD",
+                _ => "MISS"
             };
             feedbackUntil = Time.unscaledTime + .4f;
             double time = AutomaticHits ? Judge.JudgementSeconds : judging ? judgingSeconds : SongSeconds;
-            stage.OnJudged(index, judgement, time);
+            stage.OnJudged(index, judgement, Streaming ? Judge.JudgementSeconds : time);
             HitFeedback.OnJudged(index, judgement, time, Judge.LastContactWasRight(index), gold: stage.IsGold(index, judgement));
         }
     }
