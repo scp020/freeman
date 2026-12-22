@@ -105,7 +105,7 @@ namespace Freeman
             {
                 double deadline = Time.realtimeSinceStartupAsDouble + .0015;
                 while (setup.MoveNext())
-                    if (game.MobilePresentation && Time.realtimeSinceStartupAsDouble >= deadline) return;
+                    if (game.MobilePresentation && (setup.Current == PerformanceView.WaitForDraw || Time.realtimeSinceStartupAsDouble >= deadline)) return;
                 setup.Dispose();
                 setup = null;
             }
@@ -157,6 +157,7 @@ namespace Freeman
                     effect.PrepareMesh();
                     yield return 0;
                 }
+                foreach (var step in view.PrepareSeaDraws(root, eye)) yield return step;
             }
             yield return 0;
             var stills = preview && !view.UsePostProcessing ? preview.StillIntervals(clips[0]) : null;

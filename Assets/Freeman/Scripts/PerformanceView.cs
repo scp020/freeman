@@ -293,6 +293,66 @@ namespace Freeman
             activeEye.clearFlags = solidSky ? CameraClearFlags.SolidColor : originalClear;
         }
 
+        // Submit one material per frame before the song is scheduled.
+        // The renderer bounds intersect the frustum but its vertices stay behind
+        // both eyes. No extra camera, eye-buffer copy or visible scene activation.
+        internal IEnumerable<int> PrepareSeaDraws(Transform root, Camera camera)
+        {
+            if (!openSea || !camera) yield break;
+            var probe = new GameObject("Gekkou shader warmup", typeof(MeshFilter), typeof(MeshRenderer));
+            var filter = probe.GetComponent<MeshFilter>();
+            var draw = probe.GetComponent<MeshRenderer>();
+            var keyword = new LocalKeyword(openSea.shader, "_SUBMERGED");
+            bool submerged = openSea.IsKeywordEnabled(keyword);
+            try
+            {
+                probe.transform.SetParent(camera.transform, false);
+                probe.transform.localPosition = Vector3.back;
+                draw.shadowCastingMode = ShadowCastingMode.Off;
+                draw.allowOcclusionWhenDynamic = false;
+                draw.lightProbeUsage = LightProbeUsage.Off;
+                draw.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
+                var seen = new HashSet<Material>();
+                foreach (var path in new[] { "Scene/Part3", "Scene/Part4" })
+                {
+                    var part = root.Find(path);
+                    if (!part) continue;
+                    foreach (var source in part.GetComponentsInChildren<MeshRenderer>(true))
+                    {
+                        var material = source.sharedMaterial;
+                        if (!material || (material != openSea && material.shader.name != "Freeman/White Petals" &&
+                            material.shader.name != "Freeman/Unlit Emission")) continue;
+                        if (!source.TryGetComponent<MeshFilter>(out var shape)) continue;
+                        var mesh = shape.sharedMesh;
+                        if (!mesh || mesh.subMeshCount == 0 || mesh.GetIndexCount(0) == 0 || !seen.Add(material)) continue;
+
+                        filter.sharedMesh = mesh;
+                        draw.sharedMaterial = material;
+                        float radius = mesh.bounds.center.magnitude + mesh.bounds.extents.magnitude;
+                        probe.transform.localScale = Vector3.one * (.05f / (1f + radius));
+                        draw.bounds = new Bounds(camera.transform.position, Vector3.one * 4);
+                        if (material == openSea) openSea.SetKeyword(keyword, false);
+                        yield return WaitForDraw;
+                        if (material != openSea) continue;
+                        openSea.SetKeyword(keyword, true);
+                        yield return WaitForDraw;
+                        openSea.SetKeyword(keyword, submerged);
+                    }
+                }
+            }
+            finally
+            {
+                if (openSea) openSea.SetKeyword(keyword, submerged);
+                if (probe)
+                {
+                    probe.SetActive(false);
+                    Object.Destroy(probe);
+                }
+            }
+        }
+
+        internal const int WaitForDraw = 1;
+
         internal void Release()
         {
             foreach (var mesh in streetMeshes) if (mesh) Object.Destroy(mesh);

@@ -993,6 +993,67 @@ namespace Freeman.Tests
         }
 
         [UnityTest]
+        public IEnumerator MobileGekkouCancelsBeforeLoadingAndDuringShaderPreparation()
+        {
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            yield return new EnterPlayMode();
+            var game = RhythmRoomTests.CreateRoomGame();
+            var room = (RhythmRoom)typeof(RhythmGame).GetField("room", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(game);
+            game.head.position = Vector3.up * 1.65f;
+            var poster = OpenPoster(game, room);
+            Toggle(room);
+            Toggle(room, AutoPlayOptions.Switch.Turn);
+            game.MobilePresentation = true;
+            Assert.True(room.Update(true, false, false, default));
+            string path = game.Map.PerformanceScene;
+            int initialScenes = SceneManager.sceneCount;
+            Assert.False(SceneManager.GetSceneByPath(path).IsValid());
+            room.Update(false, true, false, default);
+            Assert.True(room.InLobby);
+            yield return null;
+            Assert.False(SceneManager.GetSceneByPath(path).IsValid());
+
+            game.head.LookAt(poster);
+            room.Update(false, false, false, default);
+            Assert.True(room.Update(true, false, false, default));
+            double frozen = game.SongSeconds;
+            double deadline = Time.realtimeSinceStartupAsDouble + 60;
+            Transform probe = null;
+            while (!probe)
+            {
+                Assert.True(game.WaitingForPerformance);
+                Assert.Less(Time.realtimeSinceStartupAsDouble, deadline);
+                yield return null;
+                probe = game.head.Find("Gekkou shader warmup");
+            }
+            Assert.Less(probe.localPosition.z, 0);
+            var root = SceneManager.GetSceneByPath(path).GetRootGameObjects().Single(o => o.name == "GekkouPerformance");
+            Assert.False(root.activeInHierarchy);
+            var emitter = root.GetComponentsInChildren<IWhitePetals>(true).First(fx => fx.BakedDuration > 0);
+            var filter = ((Component)emitter).GetComponent<MeshFilter>();
+            Assert.True(filter.sharedMesh);
+            var water = probe.GetComponent<MeshRenderer>().sharedMaterial;
+            Assert.AreEqual("Freeman/Gekkou Open Water", water.shader.name);
+            Assert.False(water.IsKeywordEnabled("_SUBMERGED"));
+            yield return null;
+            Assert.True(water.IsKeywordEnabled("_SUBMERGED"));
+            Assert.AreEqual(frozen, game.SongSeconds);
+            room.Update(false, true, false, default);
+            Assert.True(room.InLobby);
+            Assert.False(water.IsKeywordEnabled("_SUBMERGED"));
+            Assert.False(filter.sharedMesh);
+            while (SceneManager.GetSceneByPath(path).isLoaded)
+            {
+                Assert.Less(Time.realtimeSinceStartupAsDouble, deadline);
+                yield return null;
+            }
+            yield return null;
+            Assert.False(probe);
+            Assert.AreEqual(initialScenes, SceneManager.sceneCount);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public IEnumerator StagedGekkouReplayRestoresXrCameraAndReleasesTheSet()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
