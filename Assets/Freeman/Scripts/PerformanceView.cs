@@ -88,9 +88,32 @@ namespace Freeman
             }
             if (mobileGekkou)
             {
+                // Keep the last mesh on screen until the entire road section is
+                // culled. Otherwise a sign and its pole have different cutoffs.
+                var road = root.Find("Scene/Part1/Grounds");
+                if (road)
+                    foreach (var group in road.GetComponentsInChildren<LODGroup>(true))
+                    {
+                        KeepRoadSilhouette(group);
+                        if (++visited % 16 == 0) yield return 0;
+                    }
+
                 street = root.Find("Scene/Part2/building");
                 foreach (var step in BatchStreet(street)) yield return step;
             }
+        }
+
+        static void KeepRoadSilhouette(LODGroup group)
+        {
+            var levels = group.GetLODs();
+            if (levels.Length == 0) return;
+            // The imported poles have adjacent 9% thresholds. SetLODs
+            // requires strictly decreasing heights. Keep every mesh assigned.
+            for (int i = 1; i < levels.Length - 1; i++)
+                if (levels[i].screenRelativeTransitionHeight >= levels[i - 1].screenRelativeTransitionHeight)
+                    levels[i].screenRelativeTransitionHeight = levels[i - 1].screenRelativeTransitionHeight - .0001f;
+            levels[levels.Length - 1].screenRelativeTransitionHeight = 0f;
+            group.SetLODs(levels);
         }
 
         // The building subtree moves as a unit. Keep each lightmap and

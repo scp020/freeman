@@ -774,6 +774,42 @@ namespace Freeman.Tests
             yield return new ExitPlayMode();
         }
 
+        static void VerifyOpeningRoad(RhythmGame game, Camera eye, string scenePath)
+        {
+            game.RecordingFrameSeconds = 5.1d;
+            game.SendMessage("LateUpdate");
+            var opening = GekkouBudget.For(eye);
+            Assert.IsNotNull(opening);
+            var road = SceneManager.GetSceneByPath(scenePath).GetRootGameObjects()
+                .Single(o => o.name == "GekkouPerformance").transform.Find("Scene/Part1/Grounds");
+            var groups = road.GetComponentsInChildren<LODGroup>(true);
+            Assert.IsNotEmpty(groups);
+            foreach (var group in groups)
+                Assert.Zero(group.GetLODs().Last().screenRelativeTransitionHeight, group.name);
+
+            var sections = groups.Select(g => g.transform.parent).Distinct()
+                .OrderBy(t => Vector3.Distance(eye.transform.position, t.position)).ToArray();
+            Assert.GreaterOrEqual(sections.Length, 3);
+            eye.transform.GetPositionAndRotation(out var position, out var rotation);
+            for (int i = 0; i < 180; ++i)
+            {
+                eye.transform.rotation = Quaternion.Euler(0, i * 2, 0);
+                opening.Advance(1f / 30);
+                Assert.IsTrue(sections[1].gameObject.activeInHierarchy);
+                Assert.IsFalse(sections[2].gameObject.activeSelf);
+            }
+            Assert.Zero(eye.layerCullDistances[25]);
+
+            // Cross the section boundary, then oscillate inside the dead band.
+            foreach (var (meters, visible) in new[] { (25, false), (22, false), (19, true), (22, true) })
+            {
+                eye.transform.position = sections[1].position + Vector3.back * meters;
+                opening.Advance(1f / 30);
+                Assert.AreEqual(visible, sections[1].gameObject.activeSelf);
+            }
+            eye.transform.SetPositionAndRotation(position, rotation);
+        }
+
         [UnityTest]
         public IEnumerator StagedGekkouReplayRestoresXrCameraAndReleasesTheSet()
         {
@@ -803,6 +839,7 @@ namespace Freeman.Tests
                 Assert.IsNull(GekkouBudget.For(eye));
                 CollectionAssert.AreEqual(distances, eye.layerCullDistances);
                 yield return WaitForEnvironment(game);
+                VerifyOpeningRoad(game, eye, scenePath);
                 game.RecordingFrameSeconds = play == 0 ? 72d : 109d;
                 game.SendMessage("LateUpdate");
                 var budget = GekkouBudget.For(eye);
