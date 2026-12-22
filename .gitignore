@@ -21,7 +21,6 @@
 /unityLibrary/xrmanifest.androidlib/.cxx/
 /unityLibrary/xrmanifest.androidlib/.gradle/
 /unityLibrary/xrmanifest.androidlib/build/
-
 # Local editor, account and submission files
 .DS_Store
 /.idea/
